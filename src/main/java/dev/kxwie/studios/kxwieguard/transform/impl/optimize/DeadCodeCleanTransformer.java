@@ -17,6 +17,9 @@ public class DeadCodeCleanTransformer extends Transformer {
                     continue;
 
                 for(var insn : method.insns()) {
+                    if(insn instanceof org.objectweb.asm.tree.LabelNode)
+                        continue;
+
                     var frame = frames.get(insn);
                     if(frame != null)
                         continue;

@@ -21,7 +21,7 @@ public class BogusJumpTransformer extends Transformer {
             if (Exclusions.BOGUS_JUMP.excluded(clazz)) continue;
 
             for (var method : clazz.methods()) {
-                if (cantEditMethod(clazz, method, true)) continue;
+                if (cantEditMethod(clazz, method)) continue;
                 if (Exclusions.BOGUS_JUMP.excluded(method)) continue;
                 if (method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR)) continue;
 
@@ -54,12 +54,10 @@ public class BogusJumpTransformer extends Transformer {
                     list.add(new JumpInsnNode(IFNE, deadLabel));
                     list.add(new JumpInsnNode(GOTO, realLabel));
                     list.add(deadLabel);
-                    list.add(new FrameNode(F_SAME, 0, null, 0, null));
                     list.add(ASMUtils.pushInt(random.nextInt()));
                     list.add(new InsnNode(POP));
                     list.add(new JumpInsnNode(GOTO, realLabel));
                     list.add(realLabel);
-                    list.add(new FrameNode(F_SAME, 0, null, 0, null));
 
                     insns.insertBefore(insn, list);
                     inserted++;

@@ -27,7 +27,7 @@ public class ExceptionFlowTransformer extends Transformer {
             if (Exclusions.EXCEPTION_FLOW.excluded(clazz)) continue;
 
             for (var method : clazz.methods()) {
-                if (cantEditMethod(clazz, method, true)) continue;
+                if (cantEditMethod(clazz, method)) continue;
                 if (Exclusions.EXCEPTION_FLOW.excluded(method)) continue;
                 if (method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR)) continue;
 
@@ -64,11 +64,8 @@ public class ExceptionFlowTransformer extends Transformer {
                     var handlerList = new InsnList();
                     handlerList.add(new JumpInsnNode(GOTO, afterLabel));
                     handlerList.add(handlerLabel);
-                    handlerList.add(new FrameNode(F_SAME1, 0, null, 1,
-                            new Object[]{"java/lang/Throwable"}));
-                    handlerList.add(new InsnNode(POP));
+                    handlerList.add(new InsnNode(ATHROW));
                     handlerList.add(afterLabel);
-                    handlerList.add(new FrameNode(F_SAME, 0, null, 0, null));
 
                     insns.insertBefore(after, handlerList);
 
