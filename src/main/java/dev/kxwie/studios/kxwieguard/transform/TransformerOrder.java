@@ -1,6 +1,7 @@
 package dev.kxwie.studios.kxwieguard.transform;
 
 import dev.kxwie.studios.kxwieguard.transform.impl.data.ConstantsFixTransformer;
+import dev.kxwie.studios.kxwieguard.transform.impl.data.NumberObfuscationTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.data.ints.IntegerEncryptTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.data.strings.StringEncryptTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.dynamic.ReferenceObfuscationTransformer;
@@ -18,6 +19,7 @@ import dev.kxwie.studios.kxwieguard.transform.impl.salt.ClassSaltTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.salt.MethodSaltTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.strip.LineNumberTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.strip.LocalVariableNameTransformer;
+import dev.kxwie.studios.kxwieguard.transform.impl.strip.MetadataStripTransformer;
 
 import java.util.Comparator;
 import java.util.List;
@@ -42,6 +44,7 @@ public final class TransformerOrder {
 
             ConstantsFixTransformer::new,
             IntegerEncryptTransformer::new,
+            NumberObfuscationTransformer::new,
             StringEncryptTransformer::new,
 
             ControlFlowFlatteningTransformer::new,
@@ -49,7 +52,8 @@ public final class TransformerOrder {
             BogusJumpTransformer::new,
             ExceptionFlowTransformer::new,
             DeadCodeCleanTransformer::new,
-            ReferenceObfuscationTransformer::new
+            ReferenceObfuscationTransformer::new,
+            MetadataStripTransformer::new
     );
 
     private static final List<Transformer> transformers = createTransformers();

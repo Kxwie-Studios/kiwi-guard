@@ -61,11 +61,25 @@ public class CryptUtils {
     }
 
     public static String encrypt(String str, byte[] key, byte[] iv) {
+        return encryptBytes(str.getBytes(StandardCharsets.UTF_8), key, iv);
+    }
+
+    public static String encryptChars(String str, byte[] key, byte[] iv) {
+        var chars = str.toCharArray();
+        var raw = new byte[chars.length * 2];
+        for (int i = 0; i < chars.length; i++) {
+            raw[i * 2] = (byte) (chars[i] >>> 8);
+            raw[i * 2 + 1] = (byte) chars[i];
+        }
+        return encryptBytes(raw, key, iv);
+    }
+
+    private static String encryptBytes(byte[] raw, byte[] key, byte[] iv) {
         try {
             var c = Cipher.getInstance("AES/CBC/PKCS5Padding");
             c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new IvParameterSpec(iv));
 
-            return Base64.getEncoder().encodeToString(c.doFinal(str.getBytes(StandardCharsets.UTF_8)));
+            return Base64.getEncoder().encodeToString(c.doFinal(raw));
         } catch (Throwable e) {
             throw new RuntimeException(e);
         }

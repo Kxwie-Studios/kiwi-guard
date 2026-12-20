@@ -60,8 +60,6 @@ public class ExceptionFlowTransformer extends Transformer {
                     insns.insertBefore(start, startLabel);
                     insns.insert(end, endLabel);
 
-                    // Place handler outside all existing try-catch ranges so its ATHROW cannot
-                    // merge weaker local frames into an enclosing catch/finally handler.
                     appendedHandlers.add(handlerLabel);
                     appendedHandlers.add(new InsnNode(ATHROW));
 

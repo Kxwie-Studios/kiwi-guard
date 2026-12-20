@@ -12,6 +12,7 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Random;
 
 public abstract class Transformer implements Opcodes {
     private final String name, key;
@@ -24,6 +25,10 @@ public abstract class Transformer implements Opcodes {
         this.key = key;
         this.random = new SecureRandom();
         this.settings = new ArrayList<>();
+    }
+
+    protected Random rng(Context context) {
+        return context.random(key);
     }
 
     public abstract void transform(Context context);

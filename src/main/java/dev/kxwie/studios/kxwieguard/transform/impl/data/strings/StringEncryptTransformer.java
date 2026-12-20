@@ -8,6 +8,7 @@ import dev.kxwie.studios.kxwieguard.transform.Setting;
 import dev.kxwie.studios.kxwieguard.transform.Transformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.data.strings.decryptors.DefaultStringDecryptor;
 import dev.kxwie.studios.kxwieguard.transform.impl.data.strings.decryptors.PolymorphicStringDecryptor;
+import dev.kxwie.studios.kxwieguard.transform.impl.data.strings.initializers.AESStringInitializer;
 import dev.kxwie.studios.kxwieguard.transform.impl.data.strings.initializers.DefaultStringInitializer;
 import dev.kxwie.studios.kxwieguard.transform.impl.data.strings.initializers.XorStringInitializer;
 import dev.kxwie.studios.kxwieguard.utils.ASMUtils;
@@ -15,15 +16,19 @@ import org.objectweb.asm.tree.LdcInsnNode;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Random;
 import java.util.function.Supplier;
 
 public class StringEncryptTransformer extends Transformer {
     private final Setting<Boolean> translateConcat = setting("translateConcat", true);
     private final Setting<Integer> minLength = setting("minLength", 1);
+    private final Setting<String> mode = setting("mode", "mixed");
 
     private static final List<Supplier<IStringInitializer>> initializers = List.of(
             DefaultStringInitializer::new,
-            XorStringInitializer::new
+            XorStringInitializer::new,
+            AESStringInitializer::new
     );
 
     private static final List<Supplier<IStringDecryptor>> decryptors = List.of(
@@ -35,8 +40,28 @@ public class StringEncryptTransformer extends Transformer {
         super("Encrypt String Constants", "encryptStrings");
     }
 
+    private IStringInitializer selectInitializer(Random rng) {
+        return switch (mode.value().toLowerCase(Locale.ROOT)) {
+            case "default" -> new DefaultStringInitializer();
+            case "xor" -> new XorStringInitializer();
+            case "aes" -> new AESStringInitializer();
+            default -> initializers.get(rng.nextInt(initializers.size())).get();
+        };
+    }
+
+    private static int estimatedPackedBytes(String str, boolean aes) {
+        if (aes) {
+            int maxUtf8 = str.length() * 3;
+            int padded = ((maxUtf8 / 16) + 1) * 16;
+            return ((padded + 2) / 3) * 4;
+        }
+        return str.length() * 3;
+    }
+
     @Override
     public void transform(Context context) {
+        var rng = rng(context);
+
         for(var clazz : context.classes()) {
             if(clazz.isInterface() && clazz.version() < V1_8)
                 continue;
@@ -48,8 +73,9 @@ public class StringEncryptTransformer extends Transformer {
             int packedUtf8Bytes = 0;
             var fieldName = context.dictionary().newFieldName(clazz, "[Ljava/lang/String;");
 
-            var initializer = initializers.get(random.nextInt(initializers.size())).get();
-            var decryptor = decryptors.get(random.nextInt(decryptors.size())).get();
+            var initializer = selectInitializer(rng);
+            boolean isAes = initializer instanceof AESStringInitializer;
+            var decryptor = decryptors.get(rng.nextInt(decryptors.size())).get();
             decryptor.setName(context.dictionary().newMethodName(clazz, decryptor.getDescriptor()));
 
             for(var method : clazz.methods()) {
@@ -76,9 +102,8 @@ public class StringEncryptTransformer extends Transformer {
                     if(str.length() < minLength.value())
                         continue;
 
-                    // Worst-case Modified UTF-8 after XOR encryption is 3 bytes per char.
-                    int worstCaseBytes = str.length() * 3;
-                    if(str.length() > Character.MAX_VALUE || packedUtf8Bytes + worstCaseBytes > 60000) {
+                    int worstCaseBytes = estimatedPackedBytes(str, isAes);
+                    if(str.length() > Character.MAX_VALUE || packedUtf8Bytes + worstCaseBytes > 58000) {
                         Logger.warn("String constant in '%s' skipped to stay under CONSTANT_Utf8 size limit.", method.fullOriginalName());
                         continue;
                     }

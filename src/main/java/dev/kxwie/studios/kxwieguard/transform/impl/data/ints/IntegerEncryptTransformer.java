@@ -64,7 +64,6 @@ public class IntegerEncryptTransformer extends Transformer {
                     if(context.properties().get(insn).has(Property.IGNORE_INTEGER))
                         continue;
 
-                    // Keep packed ISO-8859-1 string well under the 65535-byte CONSTANT_Utf8 limit (worst case 8 bytes per int).
                     if(numbers.size() >= 7500)
                         break;
 

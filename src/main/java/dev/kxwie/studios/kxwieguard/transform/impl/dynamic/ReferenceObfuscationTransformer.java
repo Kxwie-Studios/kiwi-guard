@@ -222,7 +222,7 @@ public class ReferenceObfuscationTransformer extends Transformer {
     
     private int add(String owner, String name, String desc, int decKey) {
         owner = owner.replace('/', '.');
-        var token = String.format("%s:%s:%s", owner, name, desc);
+        var token = owner + "\u001F" + name + "\u001F" + desc;
         token = CryptUtils.xor(token, decKey, 0);
 
         if(references.contains(token)) {

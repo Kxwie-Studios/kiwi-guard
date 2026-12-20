@@ -3,13 +3,23 @@ package dev.kxwie.studios.kxwieguard.transform.impl.flow;
 import dev.kxwie.studios.kxwieguard.context.Context;
 import dev.kxwie.studios.kxwieguard.exclude.Exclusions;
 import dev.kxwie.studios.kxwieguard.property.Property;
+import dev.kxwie.studios.kxwieguard.transform.Setting;
 import dev.kxwie.studios.kxwieguard.transform.Transformer;
+import dev.kxwie.studios.kxwieguard.tree.impl.JMethod;
 import dev.kxwie.studios.kxwieguard.utils.ASMUtils;
-import org.objectweb.asm.tree.*;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.LabelNode;
+import org.objectweb.asm.tree.LookupSwitchInsnNode;
+import org.objectweb.asm.tree.TableSwitchInsnNode;
 
 import java.util.ArrayList;
+import java.util.Random;
 
 public class BogusJumpTransformer extends Transformer {
+    private final Setting<Integer> density = setting("density", 8);
 
     public BogusJumpTransformer() {
         super("Bogus Jump Obfuscation", "bogusJumps");
@@ -17,6 +27,9 @@ public class BogusJumpTransformer extends Transformer {
 
     @Override
     public void transform(Context context) {
+        var rng = rng(context);
+        int stride = Math.max(2, density.value());
+
         for (var clazz : context.classes()) {
             if (Exclusions.BOGUS_JUMP.excluded(clazz)) continue;
 
@@ -28,36 +41,28 @@ public class BogusJumpTransformer extends Transformer {
                 var insns = method.insns();
                 if (insns.size() < 5) continue;
 
+                var frames = method.frames(context);
+                if (frames == null) continue;
+
                 var candidates = new ArrayList<AbstractInsnNode>();
                 for (var insn : insns) {
                     int op = insn.getOpcode();
                     if (op < 0) continue;
-                    if (ASMUtils.isReturn(insn)) continue;
-                    if (insn instanceof JumpInsnNode) continue;
+                    if (ASMUtils.isReturn(insn) || op == ATHROW) continue;
+                    if (insn instanceof JumpInsnNode || insn instanceof TableSwitchInsnNode || insn instanceof LookupSwitchInsnNode) continue;
                     candidates.add(insn);
                 }
 
                 int inserted = 0;
                 for (int i = 0; i < candidates.size(); i++) {
-                    if (i % 8 != 0) continue;
+                    if (i % stride != 0) continue;
                     var insn = candidates.get(i);
+                    var frame = frames.get(insn);
+                    if (frame == null) continue;
 
                     var realLabel = new LabelNode();
                     var deadLabel = new LabelNode();
-
-                    int r = random.nextInt();
-
-                    var list = new InsnList();
-                    list.add(ASMUtils.pushInt(r));
-                    list.add(ASMUtils.pushInt(r));
-                    list.add(new InsnNode(IXOR));
-                    list.add(new JumpInsnNode(IFNE, deadLabel));
-                    list.add(new JumpInsnNode(GOTO, realLabel));
-                    list.add(deadLabel);
-                    list.add(ASMUtils.pushInt(random.nextInt()));
-                    list.add(new InsnNode(POP));
-                    list.add(new JumpInsnNode(GOTO, realLabel));
-                    list.add(realLabel);
+                    var list = buildOpaquePredicate(method, frame, deadLabel, realLabel, rng);
 
                     insns.insertBefore(insn, list);
                     inserted++;
@@ -66,5 +71,64 @@ public class BogusJumpTransformer extends Transformer {
                 if (inserted > 0) markChange();
             }
         }
+    }
+
+    private InsnList buildOpaquePredicate(
+            JMethod method,
+            dev.kxwie.studios.kxwieguard.analysis.interpreter.SimpleFrame frame,
+            LabelNode deadLabel,
+            LabelNode realLabel,
+            Random rng
+    ) {
+        var list = new InsnList();
+        boolean useSalt = method.canSalt(frame);
+        int variant = rng.nextInt(4);
+
+        if (useSalt) {
+            list.add(method.salt().load());
+        } else {
+            list.add(ASMUtils.pushInt(rng.nextInt()));
+        }
+
+        switch (variant) {
+            case 0 -> {
+                list.add(new InsnNode(DUP));
+                list.add(new InsnNode(ICONST_1));
+                list.add(new InsnNode(IADD));
+                list.add(new InsnNode(IMUL));
+                list.add(new InsnNode(ICONST_1));
+                list.add(new InsnNode(IAND));
+                list.add(new JumpInsnNode(IFNE, deadLabel));
+            }
+            case 1 -> {
+                list.add(new InsnNode(ICONST_1));
+                list.add(new InsnNode(IOR));
+                list.add(new JumpInsnNode(IFEQ, deadLabel));
+            }
+            case 2 -> {
+                list.add(new InsnNode(DUP));
+                list.add(new InsnNode(IMUL));
+                list.add(new InsnNode(ICONST_3));
+                list.add(new InsnNode(IAND));
+                list.add(new InsnNode(ICONST_2));
+                list.add(new JumpInsnNode(IF_ICMPEQ, deadLabel));
+            }
+            default -> {
+                list.add(new InsnNode(DUP));
+                list.add(new InsnNode(IMUL));
+                list.add(new InsnNode(ICONST_3));
+                list.add(new InsnNode(IAND));
+                list.add(new InsnNode(ICONST_3));
+                list.add(new JumpInsnNode(IF_ICMPEQ, deadLabel));
+            }
+        }
+
+        list.add(new JumpInsnNode(GOTO, realLabel));
+        list.add(deadLabel);
+        list.add(ASMUtils.pushInt(rng.nextInt()));
+        list.add(new InsnNode(POP));
+        list.add(new JumpInsnNode(GOTO, realLabel));
+        list.add(realLabel);
+        return list;
     }
 }

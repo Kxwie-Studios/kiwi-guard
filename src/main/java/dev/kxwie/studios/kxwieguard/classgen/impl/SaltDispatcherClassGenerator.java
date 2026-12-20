@@ -103,17 +103,19 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
         var desc = "(Ljava/lang/Object;I)I";
         var method = clazz.createMethod(PUBLIC_STATIC, context.dictionary().newMethodName(clazz, desc), desc);
 
-
         var objLocal = method.allocVar();
         var nLocal = method.allocVar(Type.INT_TYPE);
 
         var traces = method.allocVar();
-        var traceClassHash = method.allocVar(Type.LONG_TYPE);
+        var idxVar = method.allocVar(Type.INT_TYPE);
+        var callerSalt = method.allocVar(Type.INT_TYPE);
+        var foundVal = method.allocVar();
         var hash = method.allocVar(Type.INT_TYPE);
 
-        
-        var regular = new LabelNode();
-        var last = new LabelNode();
+        var loopLabel = new LabelNode();
+        var nextLabel = new LabelNode();
+        var doneLoop = new LabelNode();
+
         var body = new InsnBuilder(method.insns());
         body.add(new LabelNode())
                 .type(NEW, "java/lang/Throwable")
@@ -122,33 +124,41 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
                 .method(INVOKEVIRTUAL, "java/lang/Throwable", "getStackTrace", "()[Ljava/lang/StackTraceElement;")
                 ._var(ASTORE, traces)
 
-                .label(new LabelNode())
-                ._var(ALOAD, traces)
-                ._int(2)
-                .aaload()
-                .method(INVOKEVIRTUAL, "java/lang/StackTraceElement", "getClassName", "()Ljava/lang/String;")
-                ._const("java")
-                .method(INVOKEVIRTUAL, "java/lang/String", "startsWith", "(Ljava/lang/String;)Z")
-                .jump(IFEQ, regular)
+                ._int(0)
+                ._var(ISTORE, callerSalt)
+                ._int(1)
+                ._var(ISTORE, idxVar)
 
+                .label(loopLabel)
+                ._var(ILOAD, idxVar)
                 ._var(ALOAD, traces)
-                ._int(7)
-                .aaload()
-                .method(INVOKEVIRTUAL, "java/lang/StackTraceElement", "getClassName", "()Ljava/lang/String;")
-                .method(INVOKESTATIC, clazz.name(), hasher.name(), hasher.desc())
-                ._var(LSTORE, traceClassHash)
-                ._goto(last)
+                .arraylength()
+                .jump(IF_ICMPGE, doneLoop)
 
-                
-                .label(regular)
+                .field(GETSTATIC, clazz.name(), initializedValues.name(), initializedValues.desc())
                 ._var(ALOAD, traces)
-                ._int(2)
+                ._var(ILOAD, idxVar)
                 .aaload()
                 .method(INVOKEVIRTUAL, "java/lang/StackTraceElement", "getClassName", "()Ljava/lang/String;")
                 .method(INVOKESTATIC, clazz.name(), hasher.name(), hasher.desc())
-                ._var(LSTORE, traceClassHash)
+                .method(INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;")
+                .method(INVOKEINTERFACE, "java/util/Map", "get", "(Ljava/lang/Object;)Ljava/lang/Object;")
+                ._var(ASTORE, foundVal)
 
-                .label(last)
+                ._var(ALOAD, foundVal)
+                .jump(IFNULL, nextLabel)
+
+                ._var(ALOAD, foundVal)
+                .type(CHECKCAST, "java/lang/Integer")
+                .method(INVOKEVIRTUAL, "java/lang/Integer", "intValue", "()I")
+                ._var(ISTORE, callerSalt)
+                ._goto(doneLoop)
+
+                .label(nextLabel)
+                .iinc(idxVar, 1)
+                ._goto(loopLabel)
+
+                .label(doneLoop)
                 .field(GETSTATIC, clazz.name(), classValues.name(), classValues.desc())
                 ._var(ALOAD, objLocal)
                 .type(CHECKCAST, "java/lang/Class")
@@ -157,17 +167,11 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
                 .method(INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;")
                 .method(INVOKEINTERFACE, "java/util/Map", "get", "(Ljava/lang/Object;)Ljava/lang/Object;")
                 .type(CHECKCAST, "java/lang/Integer")
-                .method(INVOKEVIRTUAL, "java/lang/Integer", "intValue", "()I") 
+                .method(INVOKEVIRTUAL, "java/lang/Integer", "intValue", "()I")
 
                 ._var(ILOAD, nLocal)
-                .ixor() 
-
-                .field(GETSTATIC, clazz.name(), initializedValues.name(), initializedValues.desc())
-                ._var(LLOAD, traceClassHash)
-                .method(INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;")
-                .method(INVOKEINTERFACE, "java/util/Map", "get", "(Ljava/lang/Object;)Ljava/lang/Object;")
-                .type(CHECKCAST, "java/lang/Integer")
-                .method(INVOKEVIRTUAL, "java/lang/Integer", "intValue", "()I") 
+                .ixor()
+                ._var(ILOAD, callerSalt)
                 .ixor()
                 ._var(ISTORE, hash)
 
@@ -185,8 +189,7 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
 
                 .label(new LabelNode())
                 ._var(ILOAD, hash)
-                ._ireturn()
-        ;
+                ._ireturn();
 
         return method;
     }
@@ -231,37 +234,44 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
     }
 
     private JMethod addClassValueInit(Context context, JClass clazz, JField classValues) {
+        var salted = context.classes().stream().filter(JClass::hasSalt).toList();
         var method = clazz.createMethod(PRIVATE_STATIC, context.dictionary().newMethodName(clazz, "()V"), "()V");
-        var body = new InsnBuilder(method.insns());
-        body.add(new LabelNode())
-                .field(GETSTATIC, clazz.name(), classValues.name(), classValues.desc());
+        var rootBody = new InsnBuilder(method.insns());
+        final int chunkSize = 500;
 
-        for(var c : context.classes()) {
-            if(!c.hasSalt())
-                continue;
+        for (int start = 0; start < salted.size(); start += chunkSize) {
+            int end = Math.min(start + chunkSize, salted.size());
+            var chunkMethod = clazz.createMethod(PRIVATE_STATIC, context.dictionary().newMethodName(clazz, "()V"), "()V");
+            var body = new InsnBuilder(chunkMethod.insns());
+            body.add(new LabelNode())
+                    .field(GETSTATIC, clazz.name(), classValues.name(), classValues.desc());
 
-            var fakeNum = random.nextInt();
-            int num;
-            if(c.hasFirstInitializerClass() && c.getFirstInitializerClass().hasSalt()) {
-                var initializerClass = c.getFirstInitializerClass();
+            for (int i = start; i < end; i++) {
+                var c = salted.get(i);
+                var fakeNum = random.nextInt();
+                int num;
+                if (c.hasFirstInitializerClass() && c.getFirstInitializerClass().hasSalt()) {
+                    var initializerClass = c.getFirstInitializerClass();
+                    num = c.salt().value() ^ fakeNum ^ initializerClass.salt().value();
+                } else {
+                    num = c.salt().value() ^ fakeNum;
+                }
 
-                num = c.salt().value() ^ fakeNum ^ initializerClass.salt().value();
-            } else {
-                num = c.salt().value() ^ fakeNum;
+                var str = c.name().replace('/', '.');
+                body.dup()
+                        ._long(hash(str)).method(INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;")
+                        ._int(num).method(INVOKESTATIC, "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;")
+                        .method(INVOKEINTERFACE, "java/util/Map", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+                        .pop();
+
+                fakeValues.put(c, fakeNum);
             }
 
-            var str = c.name().replace('/', '.');
-            body
-                    .dup()
-                    ._long(hash(str)).method(INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;")
-                    ._int(num).method(INVOKESTATIC, "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;")
-                    .method(INVOKEINTERFACE, "java/util/Map", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
-                    .pop();
-
-            fakeValues.put(c, fakeNum);
+            body.pop()._return();
+            rootBody.method(INVOKESTATIC, clazz.name(), chunkMethod.name(), chunkMethod.desc());
         }
 
-        body.pop()._return();
+        rootBody._return();
         return method;
     }
 

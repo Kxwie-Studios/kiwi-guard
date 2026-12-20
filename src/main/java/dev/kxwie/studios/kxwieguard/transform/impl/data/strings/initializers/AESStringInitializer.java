@@ -4,20 +4,19 @@ import dev.kxwie.studios.kxwieguard.context.Context;
 import dev.kxwie.studios.kxwieguard.property.Property;
 import dev.kxwie.studios.kxwieguard.transform.impl.data.strings.IStringInitializer;
 import dev.kxwie.studios.kxwieguard.tree.impl.JClass;
+import dev.kxwie.studios.kxwieguard.utils.ASMUtils;
 import dev.kxwie.studios.kxwieguard.utils.CryptUtils;
 import dev.kxwie.studios.kxwieguard.utils.InsnBuilder;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.LabelNode;
+import org.objectweb.asm.tree.LdcInsnNode;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-
-
 public class AESStringInitializer implements IStringInitializer {
     @Override
     public void generate(Context context, JClass clazz, String fieldName, String cacheName, List<String> strings) {
-        
         var key = (char) random.nextInt(Character.MAX_VALUE);
         var strBuilder = new StringBuilder();
         var lengthStr = new StringBuilder();
@@ -25,22 +24,20 @@ public class AESStringInitializer implements IStringInitializer {
         var aesKey = CryptUtils.getKey().getEncoded();
         var aesIv = CryptUtils.getIv();
 
-        for(var str : strings) {
-            var encryptedString = CryptUtils.encrypt(str, aesKey, aesIv);
-
+        for (var str : strings) {
+            var encryptedString = CryptUtils.encryptChars(str, aesKey, aesIv);
             strBuilder.append(encryptedString);
             lengthStr.append((char) (encryptedString.length() ^ key));
         }
 
         var keyStr = new String(aesKey, StandardCharsets.ISO_8859_1);
         var ivStr = new String(aesIv, StandardCharsets.ISO_8859_1);
-        var theStr = strBuilder.toString(); 
+        var theStr = strBuilder.toString();
         var lenStr = lengthStr.toString();
 
         var method = clazz.findOrCreateClinit();
-        
 
-        var xorKeyVar = method.allocVar();
+        var xorKeyVar = method.allocVar(Type.INT_TYPE);
         var arrVar = method.allocVar();
         var strVar = method.allocVar();
         var lenStrVar = method.allocVar();
@@ -52,58 +49,80 @@ public class AESStringInitializer implements IStringInitializer {
         var ptrVar = method.allocVar(Type.INT_TYPE);
         var strLen = method.allocVar(Type.INT_TYPE);
         var subStrVar = method.allocVar();
+        var rawBytesVar = method.allocVar();
+        var decodedCharsVar = method.allocVar();
+        var kVar = method.allocVar(Type.INT_TYPE);
 
-        
         var body = new InsnBuilder().label(new LabelNode());
-        
-        if(clazz.hasSalt()) {
-            body._int(key ^ clazz.salt().value())
+        if (clazz.hasSalt()) {
+            body.add(context.properties().add(ASMUtils.pushInt(key ^ clazz.salt().value()), Property.SENSITIVE_CONSTANT, Property.IGNORE_INTEGER))
                     .add(clazz.salt().load())
                     .ixor();
         } else {
-            body._int(key);
+            body.add(context.properties().add(ASMUtils.pushInt(key), Property.SENSITIVE_CONSTANT, Property.IGNORE_INTEGER));
         }
         body._var(ISTORE, xorKeyVar);
 
         var loopLabel = new LabelNode();
+        var charLoop = new LabelNode();
+        var afterCharLoop = new LabelNode();
+        var afterLoop = new LabelNode();
+
         body.label(new LabelNode())
                 ._int(strings.size())
                 .anewarray("java/lang/String")
                 ._var(ASTORE, arrVar)
 
                 .label(new LabelNode())
-                ._const(theStr)
+                .add(context.properties().add(new LdcInsnNode(theStr), Property.IGNORE_STRING))
                 ._var(ASTORE, strVar)
 
                 .label(new LabelNode())
-                ._const(lenStr)
+                .add(context.properties().add(new LdcInsnNode(lenStr), Property.IGNORE_STRING))
                 .dup()
                 ._var(ASTORE, lenStrVar)
                 .method(INVOKEVIRTUAL, "java/lang/String", "length", "()I").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 ._var(ISTORE, lenVar)
 
                 .label(new LabelNode())
-                ._const(keyStr)
-                ._const("ISO-8859-1")
-                .method(INVOKEVIRTUAL, "java/lang/String", "getBytes", "(Ljava/lang/String;)[B").addProps(context, Property.IGNORE_REF_OBFUSCATION)
+                .add(context.properties().add(new LdcInsnNode(keyStr), Property.IGNORE_STRING))
+                .field(GETSTATIC, "java/nio/charset/StandardCharsets", "ISO_8859_1", "Ljava/nio/charset/Charset;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
+                .method(INVOKEVIRTUAL, "java/lang/String", "getBytes", "(Ljava/nio/charset/Charset;)[B").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 ._var(ASTORE, keyVar)
 
                 .label(new LabelNode())
-                ._const(ivStr)
-                ._const("ISO-8859-1")
-                .method(INVOKEVIRTUAL, "java/lang/String", "getBytes", "(Ljava/lang/String;)[B").addProps(context, Property.IGNORE_REF_OBFUSCATION)
+                .add(context.properties().add(new LdcInsnNode(ivStr), Property.IGNORE_STRING))
+                .field(GETSTATIC, "java/nio/charset/StandardCharsets", "ISO_8859_1", "Ljava/nio/charset/Charset;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
+                .method(INVOKEVIRTUAL, "java/lang/String", "getBytes", "(Ljava/nio/charset/Charset;)[B").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 ._var(ASTORE, ivVar)
 
                 .label(new LabelNode())
-                ._const("AES/CBC/PKCS5Padding")
+                .add(context.properties().add(new LdcInsnNode("AES/CBC/PKCS5Padding"), Property.IGNORE_STRING))
                 .method(INVOKESTATIC, "javax/crypto/Cipher", "getInstance", "(Ljava/lang/String;)Ljavax/crypto/Cipher;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 ._var(ASTORE, cipherVar)
+
+                .label(new LabelNode())
+                ._var(ALOAD, cipherVar)
+                ._int(2)
+                .type(NEW, "javax/crypto/spec/SecretKeySpec")
+                .dup()
+                ._var(ALOAD, keyVar)
+                .add(context.properties().add(new LdcInsnNode("AES"), Property.IGNORE_STRING))
+                .method(INVOKESPECIAL, "javax/crypto/spec/SecretKeySpec", "<init>", "([BLjava/lang/String;)V")
+                .type(NEW, "javax/crypto/spec/IvParameterSpec")
+                .dup()
+                ._var(ALOAD, ivVar)
+                .method(INVOKESPECIAL, "javax/crypto/spec/IvParameterSpec", "<init>", "([B)V")
+                .method(INVOKEVIRTUAL, "javax/crypto/Cipher", "init", "(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V").addProps(context, Property.IGNORE_REF_OBFUSCATION)
 
                 .label(new LabelNode())
                 ._int(0)
                 .dup()
                 ._var(ISTORE, iVar)
                 ._var(ISTORE, ptrVar)
+
+                ._var(ILOAD, lenVar)
+                .jump(IFLE, afterLoop)
 
                 .label(loopLabel)
                 ._var(ALOAD, strVar)
@@ -122,36 +141,65 @@ public class AESStringInitializer implements IStringInitializer {
                 .method(INVOKEVIRTUAL, "java/lang/String", "substring", "(II)Ljava/lang/String;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 ._var(ASTORE, subStrVar)
 
-                .label(new LabelNode()) 
-                ._var(ALOAD, cipherVar)
-                ._int(2)
-                .type(NEW, "javax/crypto/spec/SecretKeySpec") 
-                .dup()
-                ._var(ALOAD, keyVar)
-                ._const("AES")
-                .method(INVOKESPECIAL, "javax/crypto/spec/SecretKeySpec", "<init>", "([BLjava/lang/String;)V")
-                .type(NEW, "javax/crypto/spec/IvParameterSpec") 
-                .dup()
-                ._var(ALOAD, ivVar)
-                .method(INVOKESPECIAL, "javax/crypto/spec/IvParameterSpec", "<init>", "([B)V")
-                .method(INVOKEVIRTUAL, "javax/crypto/Cipher", "init", "(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V").addProps(context, Property.IGNORE_REF_OBFUSCATION)
-
                 .label(new LabelNode())
-                .type(NEW, "java/lang/String")
-                .dup()
                 ._var(ALOAD, cipherVar)
                 .method(INVOKESTATIC, "java/util/Base64", "getDecoder", "()Ljava/util/Base64$Decoder;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 ._var(ALOAD, subStrVar)
                 .method(INVOKEVIRTUAL, "java/util/Base64$Decoder", "decode", "(Ljava/lang/String;)[B").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 .method(INVOKEVIRTUAL, "javax/crypto/Cipher", "doFinal", "([B)[B").addProps(context, Property.IGNORE_REF_OBFUSCATION)
-                ._const("UTF-8")
-                .method(INVOKESPECIAL, "java/lang/String", "<init>", "([BLjava/lang/String;)V")
-                ._var(ASTORE, subStrVar)
+                ._var(ASTORE, rawBytesVar)
 
-                .label(new LabelNode())
+                ._var(ALOAD, rawBytesVar)
+                .arraylength()
+                ._int(1)
+                .iushr()
+                .newarray(T_CHAR)
+                ._var(ASTORE, decodedCharsVar)
+
+                ._int(0)
+                ._var(ISTORE, kVar)
+
+                ._var(ALOAD, decodedCharsVar)
+                .arraylength()
+                .jump(IFLE, afterCharLoop)
+
+                .label(charLoop)
+                ._var(ALOAD, decodedCharsVar)
+                ._var(ILOAD, kVar)
+                ._var(ALOAD, rawBytesVar)
+                ._var(ILOAD, kVar)
+                ._int(1)
+                .ishl()
+                .baload()
+                ._int(255)
+                .iand()
+                ._int(8)
+                .ishl()
+                ._var(ALOAD, rawBytesVar)
+                ._var(ILOAD, kVar)
+                ._int(1)
+                .ishl()
+                ._int(1)
+                .iadd()
+                .baload()
+                ._int(255)
+                .iand()
+                .ior()
+                .i2c()
+                .castore()
+                .iinc(kVar, 1)
+                ._var(ILOAD, kVar)
+                ._var(ALOAD, decodedCharsVar)
+                .arraylength()
+                .jump(IF_ICMPLT, charLoop)
+
+                .label(afterCharLoop)
                 ._var(ALOAD, arrVar)
                 ._var(ILOAD, iVar)
-                ._var(ALOAD, subStrVar)
+                .type(NEW, "java/lang/String")
+                .dup()
+                ._var(ALOAD, decodedCharsVar)
+                .method(INVOKESPECIAL, "java/lang/String", "<init>", "([C)V")
                 .aastore()
 
                 .label(new LabelNode())
@@ -166,17 +214,16 @@ public class AESStringInitializer implements IStringInitializer {
                 .label(new LabelNode())
                 ._var(ILOAD, iVar)
                 ._var(ILOAD, lenVar)
-                .jump(IF_ICMPNE, loopLabel)
+                .jump(IF_ICMPLT, loopLabel)
 
-                .label(new LabelNode())
+                .label(afterLoop)
                 ._var(ALOAD, arrVar)
                 .field(PUTSTATIC, clazz.name(), fieldName, "[Ljava/lang/String;")
 
                 .label(new LabelNode())
                 ._var(ILOAD, lenVar)
                 .anewarray("java/lang/Object")
-                .field(PUTSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;")
-        ;
+                .field(PUTSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;");
 
         method.insertSafe(body.result());
     }

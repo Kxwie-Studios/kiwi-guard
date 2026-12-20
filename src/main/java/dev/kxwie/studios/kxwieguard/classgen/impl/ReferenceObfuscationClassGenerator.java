@@ -341,11 +341,11 @@ public class ReferenceObfuscationClassGenerator implements IClassGen {
                 .method(INVOKEVIRTUAL, "java/lang/String", "charAt", "(I)C")
                 ._var(ISTORE, typeVar)
 
-                .label(new LabelNode()) 
+                .label(new LabelNode())
                 ._var(ILOAD, indexVar)
                 ._var(ILOAD, decryptionKey)
                 .method(INVOKESTATIC, clazz.name(), decryptorName, "(II)Ljava/lang/String;")
-                ._const(":")
+                ._const("\u001F")
                 .method(INVOKEVIRTUAL, "java/lang/String", "split", "(Ljava/lang/String;)[Ljava/lang/String;")
                 ._var(ASTORE, stringsVar)
 

@@ -26,13 +26,15 @@ public enum Exclusions {
     REFERENCE_OBFUSCATE("referenceObfuscate", true, false, true),
     FIX_CONSTANTS("fixConstants", true, true, false),
     INTEGER_ENCRYPTION("integerEncrypt", true, false, true),
+    NUMBER_OBFUSCATE("obfuscateNumbers", true, false, true),
     STRING_ENCRYPTION("stringEncrypt", true, false, true, "encryptStrings"),
 
     FLOW_FLATTEN("controlFlowFlatten", true, false, true),
     FLOW_SHUFFLE("controlFlowShuffle", true, false, true),
     BOGUS_JUMP("bogusJumps", true, false, true),
     EXCEPTION_FLOW("exceptionFlow", true, false, true),
-    CLEAN_DEAD_CODE("cleanDeadCode", true, false, true)
+    CLEAN_DEAD_CODE("cleanDeadCode", true, false, true),
+    STRIP_METADATA("stripMetadata", true, true, true)
 
     ;
 
@@ -91,7 +93,6 @@ public enum Exclusions {
         if (hasExclusions) {
             return matchedExclusion && !matchedInclusion;
         }
-        // Only inclusion rules (!pattern): whitelist mode — exclude everything not matching an inclusion.
         return hasInclusions && !matchedInclusion;
     }
 
