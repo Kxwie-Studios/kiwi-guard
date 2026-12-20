@@ -40,7 +40,6 @@ class CoreComponentsTest {
 
     @Test
     void exclusionSupportsMultipleInclusionsAndOverrides() {
-        // Whitelist mode with two ! rules: only classes matching either inclusion stay included.
         Exclusions.RENAME_CLASS.addClass("!com/example/keep/*");
         Exclusions.RENAME_CLASS.addClass("!com/example/other/*");
 
@@ -48,7 +47,6 @@ class CoreComponentsTest {
         assertFalse(Exclusions.RENAME_CLASS.excluded(stubClass("com/example/other/Bar")));
         assertTrue(Exclusions.RENAME_CLASS.excluded(stubClass("com/example/drop/Baz")));
 
-        // Mixed exclusion + inclusion override: exclude package except one kept class.
         Exclusions.RENAME_CLASS.clear();
         Exclusions.RENAME_CLASS.addClass("com/example/api/*");
         Exclusions.RENAME_CLASS.addClass("!com/example/api/Internal");
@@ -129,7 +127,6 @@ class CoreComponentsTest {
         owner.createMethod(Opcodes.ACC_PUBLIC, "a", "()V");
 
         var aggressive = new AggressiveDictionary(ctx, "ab");
-        // Same name 'a' is allowed for a different descriptor, rejected for identical descriptor.
         assertEquals("a", aggressive.newMethodName(owner, "(I)V"));
         assertEquals("b", aggressive.newMethodName(owner, "()V"));
     }

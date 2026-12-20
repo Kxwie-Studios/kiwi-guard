@@ -2,11 +2,14 @@ package dev.kxwie.studios.kxwieguard;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
+import dev.kxwie.studios.kxwieguard.analysis.verify.BytecodeVerifier;
 import dev.kxwie.studios.kxwieguard.context.Context;
 import dev.kxwie.studios.kxwieguard.exclude.Exclusions;
+import dev.kxwie.studios.kxwieguard.transform.Setting;
 import dev.kxwie.studios.kxwieguard.transform.Transformer;
 import dev.kxwie.studios.kxwieguard.transform.TransformerOrder;
 import dev.kxwie.studios.kxwieguard.transform.impl.data.ConstantsFixTransformer;
+import dev.kxwie.studios.kxwieguard.transform.impl.data.NumberObfuscationTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.data.ints.IntegerEncryptTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.data.strings.StringEncryptTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.dynamic.ReferenceObfuscationTransformer;
@@ -24,12 +27,15 @@ import dev.kxwie.studios.kxwieguard.transform.impl.salt.ClassSaltTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.salt.MethodSaltTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.strip.LineNumberTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.strip.LocalVariableNameTransformer;
+import dev.kxwie.studios.kxwieguard.transform.impl.strip.MetadataStripTransformer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.ClassNode;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -429,6 +435,7 @@ class TransformerExecutionTest {
     void cliRunsEndToEndAndHandlesBadArguments() throws Exception {
         assertEquals(1, Main.run(new String[0]));
         assertEquals(1, Main.run(new String[]{"--exclusions=exclusions.json"}));
+        assertEquals(1, Main.run(new String[]{"--config=config.json", "--seed=notanumber"}));
 
         Path ws = Files.createDirectories(tempDir.resolve("ws"));
         Context.setWorkspaceDir(ws.toFile());
@@ -447,7 +454,7 @@ class TransformerExecutionTest {
                     "trim": { "enabled": true },
                     "renameFields": { "enabled": true },
                     "renameMethods": { "enabled": true },
-                    "renameClasses": { "enabled": true },
+                    "renameClasses": { "enabled": true, "widenAccess": true },
                     "localNames": { "enabled": true },
                     "lineNumbers": { "enabled": true },
                     "methodSalting": { "enabled": true },
@@ -455,13 +462,15 @@ class TransformerExecutionTest {
                     "methodParameterObfuscate": { "enabled": true },
                     "fixConstants": { "enabled": true },
                     "integerEncrypt": { "enabled": true },
-                    "encryptStrings": { "enabled": true, "minLength": 1 },
+                    "obfuscateNumbers": { "enabled": true },
+                    "encryptStrings": { "enabled": true, "minLength": 1, "mode": "mixed" },
                     "controlFlowFlatten": { "enabled": true },
                     "controlFlowShuffle": { "enabled": true },
-                    "bogusJumps": { "enabled": true },
+                    "bogusJumps": { "enabled": true, "density": 6 },
                     "exceptionFlow": { "enabled": true },
                     "cleanDeadCode": { "enabled": true },
-                    "referenceObfuscate": { "enabled": true }
+                    "referenceObfuscate": { "enabled": true },
+                    "stripMetadata": { "enabled": true }
                   }
                 }
                 """.formatted(
@@ -489,11 +498,16 @@ class TransformerExecutionTest {
                 "--config=config.json",
                 "--exclusions=exclusions.json",
                 "--references=references.json",
+                "--seed=20260200",
+                "--verify",
                 "--skipUpdateCheck"
         });
         assertEquals(0, code);
         assertTrue(Files.exists(outputJar));
         assertTrue(Files.exists(ws.resolve("mappings/latest.txt")));
+        assertTrue(Files.exists(ws.resolve("mappings/proguard.map")));
+        String proguardMap = Files.readString(ws.resolve("mappings/proguard.map"));
+        assertTrue(proguardMap.contains("fixture.Entry -> fixture.Entry:"));
 
         ObfuscatorTestHarness.verifyJarBytecode(outputJar);
         String actual = (String) ObfuscatorTestHarness.invokeStatic(outputJar, "fixture.Entry", "runAll");
@@ -613,5 +627,149 @@ class TransformerExecutionTest {
 
         ObfuscatorTestHarness.verifyJarBytecode(outputJar);
         assertEquals(baseline, ObfuscatorTestHarness.invokeStatic(outputJar, "fixture.Diamond", "check"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aesStringModeAndNumberObfuscationPreserveExactValues() throws Exception {
+        var sources = Map.of("fixture.NumericsAndAes", """
+                package fixture;
+                public class NumericsAndAes {
+                    public static String check() {
+                        long l1 = 0L;
+                        long l2 = 1L;
+                        long l3 = Long.MIN_VALUE;
+                        long l4 = 0xCAFEBABE12345678L;
+                        float f1 = -0.0f;
+                        float f2 = Float.NaN;
+                        float f3 = 3.1415927f;
+                        double d1 = -0.0;
+                        double d2 = Double.NEGATIVE_INFINITY;
+                        double d3 = 2.718281828459045;
+                        String s1 = "AES-256-CBC UTF-8: Österreich 日本語";
+                        String s2 = "";
+                        return l1 + "|" + l2 + "|" + l3 + "|" + l4
+                                + "|" + Float.floatToRawIntBits(f1)
+                                + "|" + Float.isNaN(f2)
+                                + "|" + f3
+                                + "|" + Double.doubleToRawLongBits(d1)
+                                + "|" + Double.isInfinite(d2)
+                                + "|" + d3
+                                + "|" + s1 + "|" + s2.length();
+                    }
+                }
+                """);
+
+        Path inputJar = ObfuscatorTestHarness.compileToJar(tempDir, "in_aes_num.jar", sources, Map.of());
+        String baseline = (String) ObfuscatorTestHarness.invokeStatic(inputJar, "fixture.NumericsAndAes", "check");
+
+        Path outputJar = tempDir.resolve("out_aes_num.jar");
+        var stringEncrypt = new StringEncryptTransformer();
+        stringEncrypt.settings().stream().filter(s -> s.key().equals("mode")).findFirst()
+                .ifPresent(s -> ((Setting<String>) s).setValue("aes"));
+        stringEncrypt.settings().stream().filter(s -> s.key().equals("minLength")).findFirst()
+                .ifPresent(s -> ((Setting<Integer>) s).setValue(0));
+
+        ObfuscatorTestHarness.obfuscate(
+                inputJar,
+                outputJar,
+                false,
+                false,
+                new ClassSaltTransformer(),
+                new NumberObfuscationTransformer(),
+                stringEncrypt
+        );
+
+        var verify = BytecodeVerifier.verify(outputJar.toFile(), null);
+        assertTrue(verify.ok(), "Verification errors: " + verify.errors());
+        assertEquals(baseline, ObfuscatorTestHarness.invokeStatic(outputJar, "fixture.NumericsAndAes", "check"));
+    }
+
+    @Test
+    void classRenameWidensPackagePrivateAccessAndMetadataStripWorks() throws Exception {
+        var sources = new LinkedHashMap<String, String>();
+        sources.put("fixture.pkg.InternalWorker", """
+                package fixture.pkg;
+                class InternalWorker {
+                    int base = 19;
+                    int compute(int x) { return base + x; }
+                }
+                """);
+        sources.put("fixture.pkg.PublicApi", """
+                package fixture.pkg;
+                public class PublicApi {
+                    private static int helper(int x) { return x * 2; }
+                    public static int run() {
+                        var w = new InternalWorker();
+                        return w.compute(helper(11));
+                    }
+                }
+                """);
+
+        Path inputJar = ObfuscatorTestHarness.compileToJar(tempDir, "in_pkg.jar", sources, Map.of());
+        assertEquals(41, ObfuscatorTestHarness.invokeStatic(inputJar, "fixture.pkg.PublicApi", "run"));
+
+        Path outputJar = tempDir.resolve("out_pkg.jar");
+        Context.resetGlobalState();
+        Exclusions.RENAME_CLASS.addClass("fixture/pkg/PublicApi");
+        Exclusions.RENAME_METHOD.addMethod("fixture/pkg/PublicApi.run()I");
+
+        Context.newInstance()
+                .computeFrames()
+                .in(inputJar.toString())
+                .out(outputJar.toString())
+                .initialize()
+                .transform(
+                        new FieldRenameTransformer(),
+                        new MethodRenameTransformer(),
+                        new ClassRenameTransformer(),
+                        new MetadataStripTransformer()
+                )
+                .exportJar();
+
+        ObfuscatorTestHarness.verifyJarBytecode(outputJar);
+        assertEquals(41, ObfuscatorTestHarness.invokeStatic(outputJar, "fixture.pkg.PublicApi", "run"));
+
+        var entries = ObfuscatorTestHarness.readJarEntries(outputJar);
+        var node = new ClassNode();
+        new ClassReader(entries.get("fixture/pkg/PublicApi.class")).accept(node, 0);
+        assertNull(node.sourceFile);
+        var privateHelper = node.methods.stream().filter(m -> (m.access & Opcodes.ACC_PRIVATE) != 0).findFirst().orElseThrow();
+        assertTrue((privateHelper.access & Opcodes.ACC_SYNTHETIC) != 0);
+    }
+
+    @Test
+    void initOrderDynamicStackLookupWorksEndToEnd() throws Exception {
+        var sources = new LinkedHashMap<String, String>();
+        sources.put("fixture.OrderDep", """
+                package fixture;
+                public class OrderDep {
+                    public static int val() { return 77; }
+                }
+                """);
+        sources.put("fixture.OrderBoot", """
+                package fixture;
+                public class OrderBoot {
+                    public static int run() {
+                        return OrderDep.val() + 23;
+                    }
+                }
+                """);
+
+        Path inputJar = ObfuscatorTestHarness.compileToJar(tempDir, "in_order.jar", sources, Map.of());
+        Path outputJar = tempDir.resolve("out_order.jar");
+
+        Context.resetGlobalState();
+        var ctx = Context.newInstance()
+                .computeFrames()
+                .in(inputJar.toString())
+                .out(outputJar.toString())
+                .initialize();
+        ctx.initOrder().add("fixture/OrderBoot", "fixture/OrderDep");
+        ctx.transform(new ClassSaltTransformer(), new IntegerEncryptTransformer())
+                .exportJar();
+
+        ObfuscatorTestHarness.verifyJarBytecode(outputJar);
+        assertEquals(100, ObfuscatorTestHarness.invokeStatic(outputJar, "fixture.OrderBoot", "run"));
     }
 }
