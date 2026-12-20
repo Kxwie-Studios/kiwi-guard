@@ -32,13 +32,13 @@ public class DefaultStringDecryptor implements IStringDecryptor {
 
     @Override
     public void generate(Context context, JClass clazz, String fieldName, String cacheName) {
-        var method = clazz.createMethod(ACC_PRIVATE | ACC_STATIC, decryptorName, "(II)Ljava/lang/String;");
+        int access = (clazz.isInterface() ? ACC_PUBLIC : ACC_PRIVATE) | ACC_STATIC;
+        var method = clazz.createMethod(access, decryptorName, "(II)Ljava/lang/String;");
 
-        
-        var idxValVar = method.allocVar(Type.INT_TYPE); 
-        var xorValueVar = method.allocVar(Type.INT_TYPE); 
+        var idxValVar = method.allocVar(Type.INT_TYPE);
+        var xorValueVar = method.allocVar(Type.INT_TYPE);
 
-        var cachedTraceVar = method.allocVar(Type.INT_TYPE);
+        var cachedTraceVar = method.allocVar();
         var idxVar = method.allocVar(Type.INT_TYPE);
         var charArrVar = method.allocVar();
         var stackElementsVar = method.allocVar();
@@ -47,8 +47,8 @@ public class DefaultStringDecryptor implements IStringDecryptor {
         var iVar = method.allocVar(Type.INT_TYPE);
         var xorKey = method.allocVar(Type.INT_TYPE);
 
-        
         var loop = new LabelNode();
+        var afterLoop = new LabelNode();
         var newTraceLabel = new LabelNode();
         var exitLabel = new LabelNode();
 
@@ -119,6 +119,11 @@ public class DefaultStringDecryptor implements IStringDecryptor {
                 ._int(0)
                 ._var(ISTORE, iVar)
 
+                .label(new LabelNode())
+                ._var(ALOAD, charArrVar)
+                .arraylength()
+                .jump(IFLE, afterLoop)
+
                 .label(loop)
                 ._var(ILOAD, iVar)
                 .add(context.properties().add(ASMUtils.pushInt(keys.length - 1), Property.IGNORE_INTEGER))
@@ -168,7 +173,7 @@ public class DefaultStringDecryptor implements IStringDecryptor {
                 .arraylength()
                 .jump(IF_ICMPLT, loop)
 
-                .label(new LabelNode())
+                .label(afterLoop)
                 .type(NEW, "java/lang/String")
                 .dup()
                 ._var(ALOAD, charArrVar)

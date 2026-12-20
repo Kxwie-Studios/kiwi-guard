@@ -39,12 +39,16 @@ public class ExceptionFlowTransformer extends Transformer {
                     if (insn instanceof LabelNode || insn instanceof LineNumberNode || insn instanceof FrameNode) continue;
                     if (ASMUtils.isReturn(insn)) continue;
                     if (insn instanceof JumpInsnNode) continue;
+                    if (insn instanceof TableSwitchInsnNode || insn instanceof LookupSwitchInsnNode) continue;
+                    if (insn.getOpcode() == ATHROW) continue;
                     candidates.add(insn);
                 }
 
                 if (candidates.size() < 4) continue;
 
+                int inserted = 0;
                 int step = Math.max(4, candidates.size() / 4);
+                var appendedHandlers = new InsnList();
                 for (int i = 0; i + step < candidates.size(); i += step) {
                     var start = candidates.get(i);
                     var end   = candidates.get(i + step - 1);
@@ -52,28 +56,24 @@ public class ExceptionFlowTransformer extends Transformer {
                     var startLabel   = new LabelNode();
                     var endLabel     = new LabelNode();
                     var handlerLabel = new LabelNode();
-                    var afterLabel   = new LabelNode();
 
                     insns.insertBefore(start, startLabel);
+                    insns.insert(end, endLabel);
 
-                    var after = end.getNext();
-                    if (after == null) continue;
-
-                    insns.insertBefore(after, endLabel);
-
-                    var handlerList = new InsnList();
-                    handlerList.add(new JumpInsnNode(GOTO, afterLabel));
-                    handlerList.add(handlerLabel);
-                    handlerList.add(new InsnNode(ATHROW));
-                    handlerList.add(afterLabel);
-
-                    insns.insertBefore(after, handlerList);
+                    // Place handler outside all existing try-catch ranges so its ATHROW cannot
+                    // merge weaker local frames into an enclosing catch/finally handler.
+                    appendedHandlers.add(handlerLabel);
+                    appendedHandlers.add(new InsnNode(ATHROW));
 
                     var exType = BOGUS_EXCEPTIONS[random.nextInt(BOGUS_EXCEPTIONS.length)];
                     method.traps().add(new TryCatchBlockNode(startLabel, endLabel, handlerLabel, exType));
+                    inserted++;
                 }
 
-                markChange();
+                if (inserted > 0) {
+                    insns.add(appendedHandlers);
+                    markChange();
+                }
             }
         }
     }

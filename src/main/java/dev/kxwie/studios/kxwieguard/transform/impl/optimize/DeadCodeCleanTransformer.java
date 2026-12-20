@@ -1,7 +1,13 @@
 package dev.kxwie.studios.kxwieguard.transform.impl.optimize;
 
 import dev.kxwie.studios.kxwieguard.context.Context;
+import dev.kxwie.studios.kxwieguard.exclude.Exclusions;
 import dev.kxwie.studios.kxwieguard.transform.Transformer;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.FrameNode;
+import org.objectweb.asm.tree.LabelNode;
+import org.objectweb.asm.tree.LineNumberNode;
+import org.objectweb.asm.tree.TryCatchBlockNode;
 
 public class DeadCodeCleanTransformer extends Transformer {
     public DeadCodeCleanTransformer() {
@@ -11,13 +17,20 @@ public class DeadCodeCleanTransformer extends Transformer {
     @Override
     public void transform(Context context) {
         for(var clazz : context.classes()) {
+            if(Exclusions.CLEAN_DEAD_CODE.excluded(clazz))
+                continue;
+
             for(var method : clazz.methods()) {
+                if(Exclusions.CLEAN_DEAD_CODE.excluded(method))
+                    continue;
+
                 var frames = method.frames(context);
                 if(frames == null)
                     continue;
 
-                for(var insn : method.insns()) {
-                    if(insn instanceof org.objectweb.asm.tree.LabelNode)
+                var removed = false;
+                for(var insn : method.insns().toArray()) {
+                    if(insn instanceof LabelNode)
                         continue;
 
                     var frame = frames.get(insn);
@@ -26,8 +39,33 @@ public class DeadCodeCleanTransformer extends Transformer {
 
                     method.insns().remove(insn);
                     markChange();
+                    removed = true;
+                }
+
+                if (removed && !method.traps().isEmpty()) {
+                    method.traps().removeIf(trap -> isDeadTrap(method.insns(), trap, frames));
                 }
             }
         }
+    }
+
+    private static boolean isDeadTrap(org.objectweb.asm.tree.InsnList insns, TryCatchBlockNode trap, java.util.Map<AbstractInsnNode, ?> frames) {
+        if (frames.get(trap.handler) == null)
+            return true;
+
+        int startIdx = insns.indexOf(trap.start);
+        int endIdx = insns.indexOf(trap.end);
+        int handlerIdx = insns.indexOf(trap.handler);
+        if (startIdx < 0 || endIdx < 0 || handlerIdx < 0 || startIdx >= endIdx)
+            return true;
+
+        boolean hasBodyInsn = false;
+        for (var cur = trap.start.getNext(); cur != null && cur != trap.end; cur = cur.getNext()) {
+            if (!(cur instanceof LabelNode || cur instanceof LineNumberNode || cur instanceof FrameNode)) {
+                hasBodyInsn = true;
+                break;
+            }
+        }
+        return !hasBodyInsn;
     }
 }

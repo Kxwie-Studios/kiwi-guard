@@ -9,13 +9,22 @@ import dev.kxwie.studios.kxwieguard.utils.ASMUtils;
 import dev.kxwie.studios.kxwieguard.utils.CryptUtils;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.*;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 public class ReferenceObfuscationTransformer extends Transformer {
+    private static final String SAFE_CALLSITE_ALPHABET =
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    private static final Set<String> POLYMORPHIC_OWNERS = Set.of(
+            "java/lang/invoke/MethodHandle",
+            "java/lang/invoke/VarHandle"
+    );
+
     private final List<String> references = new ArrayList<>();
 
     public ReferenceObfuscationTransformer() {
@@ -24,7 +33,8 @@ public class ReferenceObfuscationTransformer extends Transformer {
 
     @Override
     public void transform(Context context) {
-        var chars = getChars(); 
+        references.clear();
+        var chars = getChars();
         var indexXor = random.nextInt();
 
         var gen = new ReferenceObfuscationClassGenerator(chars, indexXor);
@@ -48,6 +58,9 @@ public class ReferenceObfuscationTransformer extends Transformer {
                     continue;
 
                 var frames = method.frames(context);
+                if (frames == null)
+                    continue;
+
                 for(var insn : method.insns()) {
                     var frame = frames.get(insn);
                     if(frame == null)
@@ -59,6 +72,9 @@ public class ReferenceObfuscationTransformer extends Transformer {
                     switch (insn) {
                         case MethodInsnNode call -> {
                             if(call.owner.startsWith("["))
+                                continue;
+
+                            if(POLYMORPHIC_OWNERS.contains(call.owner))
                                 continue;
 
                             if(!context.referenceManager().canObfuscate(call))
@@ -76,16 +92,20 @@ public class ReferenceObfuscationTransformer extends Transformer {
                                 continue;
                             }
 
+                            var desc = call.getOpcode() == INVOKESTATIC ? call.desc : call.desc.replace("(", "(Ljava/lang/Object;");
+                            var indyDesc = desc.replace(")", "II)");
+                            if ((Type.getArgumentsAndReturnSizes(indyDesc) >> 2) > 255)
+                                continue;
+
                             var decKey = random.nextInt() >> 16;
                             var idx = add(call.owner, call.name, call.desc, decKey);
 
                             var handle = new Handle(H_INVOKESTATIC, refClass.name(), gen.outerInvoker.name(), gen.outerInvoker.desc(), false);
-                            var desc = call.getOpcode() == INVOKESTATIC ? call.desc : call.desc.replace("(", "(Ljava/lang/Object;");
 
                             var list = new InsnList();
                             var indy = new InvokeDynamicInsnNode(
                                     Character.toString(callSiteChar),
-                                    desc.replace(")", "II)"),
+                                    indyDesc,
                                     handle
                             );
 
@@ -120,12 +140,15 @@ public class ReferenceObfuscationTransformer extends Transformer {
                             var virtual = field.getOpcode() == GETFIELD || field.getOpcode() == PUTFIELD;
 
                             if(!getter) {
+                                if (!context.hasClass(field.owner))
+                                    continue;
+
                                 var owner = context.forName(field.owner);
                                 var fieldRef = owner.findFieldFull(context, field.name, field.desc);
                                 if(fieldRef == null)
                                     continue;
 
-                                if(owner.isLibField(fieldRef) || owner.isInterface())
+                                if(owner.isLibField(fieldRef) || owner.isInterface() || owner.isRecord())
                                     continue;
 
                                 fieldRef.removeAccessFlags(ACC_FINAL);
@@ -212,13 +235,13 @@ public class ReferenceObfuscationTransformer extends Transformer {
     }
 
     private char[] getChars() {
-        var chars = new ArrayList<Character>();
-        for(char c = 0; c < (char) 0xffff; c++) {
-            chars.add(c);
+        var chars = new ArrayList<Character>(SAFE_CALLSITE_ALPHABET.length());
+        for (int i = 0; i < SAFE_CALLSITE_ALPHABET.length(); i++) {
+            chars.add(SAFE_CALLSITE_ALPHABET.charAt(i));
         }
 
         var out = new char[6];
-        Collections.shuffle(chars);
+        Collections.shuffle(chars, random);
         for(int i = 0; i < out.length; i++) {
             out[i] = chars.get(i);
         }

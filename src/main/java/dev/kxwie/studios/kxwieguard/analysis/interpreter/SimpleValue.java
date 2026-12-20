@@ -4,6 +4,8 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.analysis.Value;
 
+import java.util.Objects;
+
 public class SimpleValue implements Value {
     public static final SimpleValue UNINITIALIZED_VALUE = new SimpleValue(null);
     public static final SimpleValue INT_VALUE = new SimpleValue(Type.INT_TYPE);
@@ -42,6 +44,10 @@ public class SimpleValue implements Value {
 
     public boolean isInitializedThis() {
         return initializedThis;
+    }
+
+    public AbstractInsnNode uninitializedInsn() {
+        return uninitializedInsn;
     }
 
     @Override
@@ -89,20 +95,27 @@ public class SimpleValue implements Value {
             if (uninitializedInsn != other.uninitializedInsn) {
                 return false;
             }
-            if (type == null) {
-                return other.type == null;
-            } else {
-                return type.equals(other.type);
+            if (isThis != other.isThis || initializedThis != other.initializedThis) {
+                return false;
             }
+            return Objects.equals(type, other.type);
         }
 
         return false;
     }
 
     @Override
+    public int hashCode() {
+        return Objects.hash(type, System.identityHashCode(uninitializedInsn), isThis, initializedThis);
+    }
+
+    @Override
     public String toString() {
         if(type == null)
             return "top";
+
+        if (isThis && !initializedThis)
+            return type.getDescriptor() + "@uninitThis";
 
         if (uninitializedInsn != null)
             return type.getDescriptor() + "@" + System.identityHashCode(uninitializedInsn);

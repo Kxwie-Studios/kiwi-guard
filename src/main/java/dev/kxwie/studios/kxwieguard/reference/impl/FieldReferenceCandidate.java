@@ -18,6 +18,9 @@ public class FieldReferenceCandidate implements IReferenceCandidate {
 
     @Override
     public boolean test(String owner, String name, String desc) {
+        if (owner == null || owner.startsWith("[") || !context.hasClass(owner)) {
+            return false;
+        }
         var clazz = context.forName(owner);
         var field = clazz.findFieldFull(context, name, desc);
 

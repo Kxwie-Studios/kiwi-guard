@@ -68,16 +68,22 @@ public class ClassSaltTransformer extends Transformer {
             markChange();
         }
 
-        context.addArtificial(context.saltDispatcher().create(context));
+        if (changes() > 0) {
+            context.addArtificial(context.saltDispatcher().create(context));
+        }
     }
 
     private void obfuscateUnprotectedSalts(Context context, JMethod method, int saltLocal, int saltValue) {
         var frames = method.frames(context);
+        if (frames == null)
+            return;
+
         for(var insn : method.insns()) {
             if(!context.properties().get(insn).has(Property.UNPROTECTED_SALT))
                 continue;
 
-            if(frames.get(insn).getLocal(saltLocal).isUninitialized())
+            var frame = frames.get(insn);
+            if(frame == null || saltLocal >= frame.getLocals() || frame.getLocal(saltLocal).isUninitialized())
                 continue;
 
             var list = new InsnList();

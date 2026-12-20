@@ -57,16 +57,19 @@ public class ReferenceObfuscationClassGenerator implements IClassGen {
     @Override
     public JClass create(Context context) {
         var clazz = context.createClass("java/lang/Object", ACC_PUBLIC | ACC_SUPER);
-        var midInvokerName = context.dictionary().newMethodName(clazz, middleInvokerDesc);
-        var mainInvokerName = context.dictionary().newMethodName(clazz, mainInvokerDesc);
-        var decryptorName = context.dictionary().newMethodName(clazz, "(II)Ljava/lang/String;");
         var refFieldName = context.dictionary().newFieldName(clazz, "[Ljava/lang/String;");
         refField = clazz.createField(ACC_STATIC, refFieldName, "[Ljava/lang/String;");
 
-        createOuterInvoker(context, clazz, midInvokerName);
-        createMiddleInvoker(context, clazz, midInvokerName, mainInvokerName);
-        createMainInvoker(context, clazz, mainInvokerName, decryptorName);
+        var decryptorName = context.dictionary().newMethodName(clazz, "(II)Ljava/lang/String;");
         createDecryptor(clazz, decryptorName);
+
+        var mainInvokerName = context.dictionary().newMethodName(clazz, mainInvokerDesc);
+        createMainInvoker(context, clazz, mainInvokerName, decryptorName);
+
+        var midInvokerName = context.dictionary().newMethodName(clazz, middleInvokerDesc);
+        createMiddleInvoker(context, clazz, midInvokerName, mainInvokerName);
+
+        createOuterInvoker(context, clazz, midInvokerName);
         context.addArtificial(clazz);
         return clazz;
     }
@@ -115,6 +118,7 @@ public class ReferenceObfuscationClassGenerator implements IClassGen {
 
         
         var loop = new LabelNode();
+        var afterLoop = new LabelNode();
         var builder = new InsnBuilder(method.insns())
                 .label(new LabelNode())
                 .type(NEW, "java/lang/StringBuilder")
@@ -124,6 +128,10 @@ public class ReferenceObfuscationClassGenerator implements IClassGen {
                 .aaload()
                 .method(INVOKESPECIAL, "java/lang/StringBuilder", "<init>", "(Ljava/lang/String;)V")
                 ._var(ASTORE, sb)
+
+                ._var(ALOAD, sb)
+                .method(INVOKEVIRTUAL, "java/lang/StringBuilder", "length", "()I")
+                .jump(IFLE, afterLoop)
 
                 ._int(0)
 
@@ -157,6 +165,7 @@ public class ReferenceObfuscationClassGenerator implements IClassGen {
                 .jump(IF_ICMPLT, loop)
 
                 .pop()
+                .label(afterLoop)
                 ._var(ALOAD, sb)
                 .method(INVOKEVIRTUAL, "java/lang/StringBuilder", "toString", "()Ljava/lang/String;")
                 ._areturn();
@@ -340,11 +349,14 @@ public class ReferenceObfuscationClassGenerator implements IClassGen {
                 .method(INVOKEVIRTUAL, "java/lang/String", "split", "(Ljava/lang/String;)[Ljava/lang/String;")
                 ._var(ASTORE, stringsVar)
 
-                .label(new LabelNode()) 
+                .label(new LabelNode())
                 ._var(ALOAD, stringsVar)
                 ._int(0)
                 .aaload()
-                .method(INVOKESTATIC, "java/lang/Class", "forName", "(Ljava/lang/String;)Ljava/lang/Class;")
+                ._int(0)
+                ._const(clazz.type())
+                .method(INVOKEVIRTUAL, "java/lang/Class", "getClassLoader", "()Ljava/lang/ClassLoader;")
+                .method(INVOKESTATIC, "java/lang/Class", "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;")
                 ._var(ASTORE, classVar)
 
                 .label(new LabelNode()) 

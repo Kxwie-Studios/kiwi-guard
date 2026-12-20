@@ -40,12 +40,9 @@ public class SimpleFrame extends Frame<SimpleValue> {
     @Override
     public void execute(AbstractInsnNode insn, Interpreter<SimpleValue> interpreter) throws AnalyzerException {
         var simInterpreter = (SimpleInterpreter) interpreter;
-        var method = simInterpreter.method();
 
-        if(insn.getOpcode() == Opcodes.INVOKESPECIAL && method.name().equals("<init>")) {
-            var call = ((MethodInsnNode) insn);
-            var desc = call.desc;
-            executeInvokeSpecial(simInterpreter, insn, desc);
+        if(insn.getOpcode() == Opcodes.INVOKESPECIAL && insn instanceof MethodInsnNode call && call.name.equals("<init>")) {
+            executeInvokeSpecial(simInterpreter, insn, call.desc);
             return;
         }
 

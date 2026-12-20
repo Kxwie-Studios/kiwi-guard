@@ -62,7 +62,7 @@ public class DefaultStringInitializer implements IStringInitializer {
 
                 .label(new LabelNode())
                 ._const(lenStr)
-                .method(INVOKEVIRTUAL, "java/lang/String", "toCharArray", "()[C")
+                .method(INVOKEVIRTUAL, "java/lang/String", "toCharArray", "()[C").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 ._var(ASTORE, lenArrVar)
 
                 .label(new LabelNode())
@@ -89,12 +89,12 @@ public class DefaultStringInitializer implements IStringInitializer {
                 ._var(ALOAD, strArrVar)
                 ._var(ILOAD, iVar)
 
-                ._var(ALOAD, strVar) 
+                ._var(ALOAD, strVar)
                 ._var(ILOAD, offsetVar)
                 ._var(ILOAD, offsetVar)
                 ._var(ILOAD, lenVar)
                 .iadd()
-                .method(INVOKEVIRTUAL, "java/lang/String", "substring", "(II)Ljava/lang/String;") 
+                .method(INVOKEVIRTUAL, "java/lang/String", "substring", "(II)Ljava/lang/String;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 .aastore()
 
                 .label(new LabelNode())

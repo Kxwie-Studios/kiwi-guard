@@ -47,7 +47,13 @@ public class IntegerEncryptTransformer extends Transformer {
                 if(Exclusions.INTEGER_ENCRYPTION.excluded(method))
                     continue;
 
+                if(method.properties().has(Property.INTEGER_DECRYPTOR, Property.STRING_DECRYPTOR))
+                    continue;
+
                 var frames = method.frames(context);
+                if (frames == null)
+                    continue;
+
                 for(var insn : method.insns()) {
                     if(!ASMUtils.isIntPush(insn))
                         continue;
@@ -57,6 +63,10 @@ public class IntegerEncryptTransformer extends Transformer {
 
                     if(context.properties().get(insn).has(Property.IGNORE_INTEGER))
                         continue;
+
+                    // Keep packed ISO-8859-1 string well under the 65535-byte CONSTANT_Utf8 limit (worst case 8 bytes per int).
+                    if(numbers.size() >= 7500)
+                        break;
 
                     var num = ASMUtils.getInt(insn);
                     method.insns().insertBefore(insn, decryptor.addAndCall(context, method, insn, frames, numbers, num));

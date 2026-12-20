@@ -51,6 +51,7 @@ public class DefaultIntegerDecryptor implements IIntegerDecryptor {
                 .ixor()
                 ._ireturn()
         ;
+        method.properties().add(Property.INTEGER_DECRYPTOR);
     }
 
     @Override

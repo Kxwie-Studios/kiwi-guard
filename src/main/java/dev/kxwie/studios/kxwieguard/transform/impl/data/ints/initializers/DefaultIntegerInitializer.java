@@ -48,8 +48,8 @@ public class DefaultIntegerInitializer implements IIntegerInitializer {
 
                 .label(new LabelNode())
                 .add(context.properties().add(new LdcInsnNode(theStr.toString()), Property.IGNORE_STRING))
-                .add(context.properties().add(new LdcInsnNode("ISO-8859-1"), Property.IGNORE_STRING))
-                .method(INVOKEVIRTUAL, "java/lang/String", "getBytes", "(Ljava/lang/String;)[B")
+                .field(GETSTATIC, "java/nio/charset/StandardCharsets", "ISO_8859_1", "Ljava/nio/charset/Charset;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
+                .method(INVOKEVIRTUAL, "java/lang/String", "getBytes", "(Ljava/nio/charset/Charset;)[B").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 ._var(ASTORE, bytesVar)
 
                 .label(new LabelNode())

@@ -28,6 +28,19 @@ public class SimpleInterpreter extends Interpreter<SimpleValue> implements Opcod
     }
 
     @Override
+    public SimpleValue newParameterValue(boolean isInstanceMethod, int local, Type type) {
+        var val = newValue(type);
+        if (isInstanceMethod && local == 0 && val != null) {
+            var thisVal = new SimpleValue(val.type()).setThis();
+            if (!method.name().equals("<init>")) {
+                thisVal.setInitializedThis();
+            }
+            return thisVal;
+        }
+        return val;
+    }
+
+    @Override
     public SimpleValue newValue(Type type) {
         if(type == null)
             return SimpleValue.UNINITIALIZED_VALUE;
@@ -69,19 +82,19 @@ public class SimpleInterpreter extends Interpreter<SimpleValue> implements Opcod
             case LDC:
                 var value = ((LdcInsnNode) insn).cst;
                 switch (value) {
-                    case Integer _ -> {
+                    case Integer ignored -> {
                         return SimpleValue.INT_VALUE;
                     }
-                    case Float _ -> {
+                    case Float ignored -> {
                         return SimpleValue.FLOAT_VALUE;
                     }
-                    case Long _ -> {
+                    case Long ignored -> {
                         return SimpleValue.LONG_VALUE;
                     }
-                    case Double _ -> {
+                    case Double ignored -> {
                         return SimpleValue.DOUBLE_VALUE;
                     }
-                    case String _ -> {
+                    case String ignored -> {
                         return newValue(Type.getObjectType("java/lang/String"));
                     }
                     case Type type -> {
@@ -95,7 +108,7 @@ public class SimpleInterpreter extends Interpreter<SimpleValue> implements Opcod
                             throw new AnalyzerException(insn, "Illegal LDC value " + value);
                         }
                     }
-                    case Handle _ -> {
+                    case Handle ignored -> {
                         return newValue(Type.getObjectType("java/lang/invoke/MethodHandle"));
                     }
                     case ConstantDynamic condy -> {
@@ -116,11 +129,6 @@ public class SimpleInterpreter extends Interpreter<SimpleValue> implements Opcod
 
     @Override
     public SimpleValue copyOperation(AbstractInsnNode insn, SimpleValue value) {
-        if(insn instanceof VarInsnNode v && v.var == 0 && method.isVirtual() && !value.isThis()) {
-            value.setThis();
-            if(!method.name().equals("<init>"))
-                value.setInitializedThis();
-        }
         return value;
     }
 
@@ -200,10 +208,12 @@ public class SimpleInterpreter extends Interpreter<SimpleValue> implements Opcod
                 return SimpleValue.DOUBLE_VALUE;
             case AALOAD: {
                 var arrayType = value1.type();
+                if (arrayType == null)
+                    return newValue(REFERENCE_TYPE);
                 if(arrayType.getDescriptor().startsWith("["))
                     return newValue(TypeUtils.getElementType(arrayType));
 
-                if(arrayType == NULL_TYPE)
+                if(arrayType == NULL_TYPE || arrayType.equals(REFERENCE_TYPE))
                     return newValue(REFERENCE_TYPE);
 
                 throw new AnalyzerException(insn, "Illegal object array load, array type: " + arrayType.getDescriptor());
@@ -243,16 +253,33 @@ public class SimpleInterpreter extends Interpreter<SimpleValue> implements Opcod
 
     public SimpleValue handleInitializer(AbstractInsnNode insn, String desc, List<? extends SimpleValue> values, SimpleFrame frame) {
         var value = values.getFirst();
-        if(value.isThis() && !value.isInitializedThis()) {
-            frame.setLocal(0, newValue(value.type()).setThis().setInitializedThis());
+        if (value.isThis() && !value.isInitializedThis()) {
+            var initialized = new SimpleValue(value.type()).setThis().setInitializedThis();
+            replaceInFrame(frame, value, initialized);
+        } else if (value.uninitializedInsn() != null) {
+            var initialized = newValue(value.type());
+            replaceInFrame(frame, value, initialized);
         }
 
         return newValue(Type.getReturnType(desc));
     }
 
+    private static void replaceInFrame(SimpleFrame frame, SimpleValue target, SimpleValue replacement) {
+        for (int i = 0; i < frame.getLocals(); i++) {
+            if (frame.getLocal(i).equals(target)) {
+                frame.setLocal(i, replacement);
+            }
+        }
+        for (int i = 0; i < frame.getStackSize(); i++) {
+            if (frame.getStack(i).equals(target)) {
+                frame.setStack(i, replacement);
+            }
+        }
+    }
+
     @Override
     public void returnOperation(AbstractInsnNode insn, SimpleValue value, SimpleValue expected) throws AnalyzerException {
-        
+
     }
 
     @Override
@@ -260,6 +287,11 @@ public class SimpleInterpreter extends Interpreter<SimpleValue> implements Opcod
         if(v1.equals(v2))
             return v1;
         if (v1 == SimpleValue.UNINITIALIZED_VALUE || v2 == SimpleValue.UNINITIALIZED_VALUE)
+            return SimpleValue.UNINITIALIZED_VALUE;
+
+        if ((v1.isThis() && !v1.isInitializedThis()) || (v2.isThis() && !v2.isInitializedThis()))
+            return SimpleValue.UNINITIALIZED_VALUE;
+        if (v1.uninitializedInsn() != null || v2.uninitializedInsn() != null)
             return SimpleValue.UNINITIALIZED_VALUE;
 
         if(v1.type() == NULL_TYPE && v2.isReference())
@@ -272,7 +304,11 @@ public class SimpleInterpreter extends Interpreter<SimpleValue> implements Opcod
             var internal2 = v2.type().getInternalName();
 
             var common = context.hierarchy().commonSuperClass(internal1, internal2);
-            return newValue(Type.getObjectType(common));
+            var merged = newValue(Type.getObjectType(common));
+            if (v1.isThis() && v2.isThis() && v1.isInitializedThis() && v2.isInitializedThis()) {
+                merged.setThis().setInitializedThis();
+            }
+            return merged;
         }
 
         return SimpleValue.UNINITIALIZED_VALUE;

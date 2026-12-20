@@ -44,6 +44,8 @@ public class Block {
     }
 
     public boolean isInitialized(int local) {
+        if (start == null || local < 0 || local >= start.getLocals())
+            return false;
         return !start.getLocal(local).isUninitialized();
     }
 
@@ -52,10 +54,13 @@ public class Block {
     }
 
     public boolean ends() {
+        if (insns.isEmpty())
+            return false;
         var insn = insns.getLast();
         return insn.getOpcode() == Opcodes.GOTO
                 || insn.getOpcode() == Opcodes.LOOKUPSWITCH
                 || insn.getOpcode() == Opcodes.TABLESWITCH
+                || insn.getOpcode() == Opcodes.RET
                 || ASMUtils.isReturn(insn) || insn.getOpcode() == Opcodes.ATHROW;
     }
 

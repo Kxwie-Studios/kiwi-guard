@@ -32,13 +32,13 @@ public class ReferenceDotGraphExport {
         for(var clazz : context.classes()) {
             for(var method : clazz.methods()) {
                 var refs = graph.methodRefsIn(method);
-                var name = names.computeIfAbsent(method, _ -> "node" + n.getAndIncrement());
+                var name = names.computeIfAbsent(method, ignored -> "node" + n.getAndIncrement());
 
                 var visited = new HashSet<String>();
 
                 for(var node : refs) {
-                    var targetName = names.computeIfAbsent(node.method(), _ -> "node" + n.getAndIncrement());
-                    if(!visited.add(method.fullName()) && !full)
+                    var targetName = names.computeIfAbsent(node.method(), ignored -> "node" + n.getAndIncrement());
+                    if(!visited.add(node.method().fullName()) && !full)
                         continue;
 
                     if(added.add(targetName))

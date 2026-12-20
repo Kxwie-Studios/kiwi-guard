@@ -6,6 +6,8 @@ import dev.kxwie.studios.kxwieguard.tree.impl.JField;
 import dev.kxwie.studios.kxwieguard.tree.impl.JMethod;
 import org.objectweb.asm.ConstantDynamic;
 import org.objectweb.asm.Handle;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.*;
 
 import java.util.HashSet;
@@ -45,26 +47,26 @@ public class ReferenceGraph {
     }
 
     public Set<MethodCallNode> refs(JMethod method) {
-        return methodReferences.computeIfAbsent(method, _ -> new HashSet<>());
+        return methodReferences.computeIfAbsent(method, ignored -> new HashSet<>());
     }
 
     public Set<FieldCallNode> refs(JField field) {
-        return fieldReferences.computeIfAbsent(field, _ -> new HashSet<>());
+        return fieldReferences.computeIfAbsent(field, ignored -> new HashSet<>());
     }
 
     public Set<MethodCallNode> methodRefsIn(JMethod method) {
-        return methodReferencesIn.computeIfAbsent(method, _ -> new HashSet<>());
+        return methodReferencesIn.computeIfAbsent(method, ignored -> new HashSet<>());
     }
 
     public Set<FieldCallNode> fieldRefsIn(JMethod method) {
-        return fieldReferencesIn.computeIfAbsent(method, _ -> new HashSet<>());
+        return fieldReferencesIn.computeIfAbsent(method, ignored -> new HashSet<>());
     }
 
     private void buildInMethod(JClass clazz, JMethod caller) {
         for(var insn : caller.insns()) {
             switch (insn) {
                 case MethodInsnNode call -> {
-                    if(call.name.equals("clone") && call.desc.startsWith("()"))
+                    if(call.owner.startsWith("["))
                         break;
 
                     var node = construct(clazz, caller, insn, call.owner, call.name, call.desc);
@@ -75,6 +77,19 @@ public class ReferenceGraph {
                 }
                 case InvokeDynamicInsnNode indy -> {
                     handleHandle(clazz, caller, insn, indy.bsm);
+
+                    if ("java/lang/invoke/LambdaMetafactory".equals(indy.bsm.getOwner())
+                            && indy.bsmArgs != null
+                            && indy.bsmArgs.length >= 1
+                            && indy.bsmArgs[0] instanceof Type samMethodType) {
+                        var samOwner = Type.getReturnType(indy.desc);
+                        if (samOwner.getSort() == Type.OBJECT) {
+                            var samNode = construct(clazz, caller, insn, samOwner.getInternalName(), indy.name, samMethodType.getDescriptor());
+                            if (samNode != null) {
+                                add(samNode);
+                            }
+                        }
+                    }
 
                     for(var arg : indy.bsmArgs) {
                         if(!(arg instanceof Handle h))
@@ -94,6 +109,9 @@ public class ReferenceGraph {
                         handleHandle(clazz, caller, insn, h);
                     }
                 }
+                case LdcInsnNode ldc when ldc.cst instanceof Handle h -> {
+                    handleHandle(clazz, caller, insn, h);
+                }
                 case FieldInsnNode field -> {
                     var node = constructField(clazz, caller, insn, field.owner, field.name, field.desc);
                     if(node == null)
@@ -107,6 +125,16 @@ public class ReferenceGraph {
     }
 
     private void handleHandle(JClass callerClass, JMethod caller, AbstractInsnNode insn, Handle handle) {
+        int tag = handle.getTag();
+        if (tag == Opcodes.H_GETFIELD || tag == Opcodes.H_GETSTATIC
+                || tag == Opcodes.H_PUTFIELD || tag == Opcodes.H_PUTSTATIC) {
+            var fieldNode = constructField(callerClass, caller, insn, handle.getOwner(), handle.getName(), handle.getDesc());
+            if (fieldNode != null) {
+                add(fieldNode);
+            }
+            return;
+        }
+
         var node = construct(callerClass, caller, insn, handle.getOwner(), handle.getName(), handle.getDesc());
         if(node == null)
             return;
@@ -115,13 +143,13 @@ public class ReferenceGraph {
     }
 
     private void add(FieldCallNode node) {
-        fieldReferences.computeIfAbsent(node.field(), _ -> new HashSet<>()).add(node);
-        fieldReferencesIn.computeIfAbsent(node.caller(), _ -> new HashSet<>()).add(node);
+        fieldReferences.computeIfAbsent(node.field(), ignored -> new HashSet<>()).add(node);
+        fieldReferencesIn.computeIfAbsent(node.caller(), ignored -> new HashSet<>()).add(node);
     }
 
     private void add(MethodCallNode node) {
-        methodReferences.computeIfAbsent(node.method(), _ -> new HashSet<>()).add(node);
-        methodReferencesIn.computeIfAbsent(node.caller(), _ -> new HashSet<>()).add(node);
+        methodReferences.computeIfAbsent(node.method(), ignored -> new HashSet<>()).add(node);
+        methodReferencesIn.computeIfAbsent(node.caller(), ignored -> new HashSet<>()).add(node);
     }
 
     public void clear() {
@@ -133,10 +161,10 @@ public class ReferenceGraph {
     }
 
     private FieldCallNode constructField(JClass callerClass, JMethod caller, AbstractInsnNode insn, String ownerName, String name, String desc) {
-        var owner = context.forName(ownerName);
-        if(owner == null)
+        if (ownerName == null || ownerName.startsWith("[") || !context.hasClass(ownerName))
             return null;
 
+        var owner = context.forName(ownerName);
         var field = owner.findFieldFull(context, name, desc);
         if(field == null)
             return null;
@@ -145,10 +173,10 @@ public class ReferenceGraph {
     }
 
     private MethodCallNode construct(JClass callerClass, JMethod caller, AbstractInsnNode insn, String ownerName, String name, String desc) {
-        var owner = context.forName(ownerName);
-        if (owner == null)
+        if (ownerName == null || ownerName.startsWith("[") || !context.hasClass(ownerName))
             return null;
 
+        var owner = context.forName(ownerName);
         var method = owner.findMethodFull(context, name, desc);
         if (method == null)
             return null;

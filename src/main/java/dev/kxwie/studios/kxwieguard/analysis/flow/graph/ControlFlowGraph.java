@@ -169,8 +169,14 @@ public class ControlFlowGraph {
             var startBlock = get(trap.start);
             var endBlock = get(trap.end);
             var handlerBlock = get(trap.handler);
+            if (startBlock == null || endBlock == null || handlerBlock == null)
+                continue;
 
-            startBlock.traps().add(trap);
+            int startIdx = blocks.indexOf(startBlock);
+            int endIdx = blocks.indexOf(endBlock);
+            for (int i = startIdx; i >= 0 && i < endIdx; i++) {
+                blocks.get(i).traps().add(trap);
+            }
             endBlock.trapEnds().add(trap);
             handlerBlock.trapHandlers().add(trap);
         }
@@ -182,19 +188,10 @@ public class ControlFlowGraph {
             currentBlock.vertex(nextBlock);
         }
 
-        nextBlock.traps().addAll(currentBlock.traps());
-        nextBlock.trapEnds().addAll(currentBlock.trapEnds());
-        nextBlock.trapHandlers().addAll(currentBlock.trapHandlers());
-
-        for(var trap : method.traps()) {
-            if(trap.end == currentLabel)
-                nextBlock.traps().remove(trap);
-
-            if(trap.handler == currentLabel && trap.end != currentLabel)
-                nextBlock.trapEnds().remove(trap);
-
-            if(nextBlock.predecessors().stream().anyMatch(e -> e.trapEnds().contains(trap)))
-                nextBlock.trapHandlers().remove(trap);
+        for(var trap : currentBlock.trapHandlers()) {
+            if (!nextBlock.trapHandlers().contains(trap)) {
+                nextBlock.trapHandlers().add(trap);
+            }
         }
     }
 

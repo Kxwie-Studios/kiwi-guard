@@ -9,13 +9,24 @@ import dev.kxwie.studios.kxwieguard.transform.Transformer;
 import dev.kxwie.studios.kxwieguard.tree.impl.JClass;
 import dev.kxwie.studios.kxwieguard.tree.impl.JMethod;
 import dev.kxwie.studios.kxwieguard.utils.MemberUtils;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
 
 public class MethodRenameTransformer extends Transformer {
+    private static final Set<String> SERIALIZATION_METHODS = Set.of(
+            "writeObject(Ljava/io/ObjectOutputStream;)V",
+            "readObject(Ljava/io/ObjectInputStream;)V",
+            "readObjectNoData()V",
+            "writeReplace()Ljava/lang/Object;",
+            "readResolve()Ljava/lang/Object;"
+    );
+
     private final Setting<String> prefix = setting("prefix", "");
     private final Setting<Boolean> shuffle = setting("shuffle", false);
 
@@ -29,7 +40,34 @@ public class MethodRenameTransformer extends Transformer {
             mapMethods(context, clazz);
         }
 
+        remapLambdaSamNames(context);
         remap(context);
+    }
+
+    private void remapLambdaSamNames(Context context) {
+        for (var clazz : context.jarClasses()) {
+            for (var method : clazz.methods()) {
+                for (var insn : method.insns()) {
+                    if (!(insn instanceof InvokeDynamicInsnNode indy))
+                        continue;
+
+                    if (!"java/lang/invoke/LambdaMetafactory".equals(indy.bsm.getOwner()))
+                        continue;
+
+                    if (indy.bsmArgs == null || indy.bsmArgs.length < 1 || !(indy.bsmArgs[0] instanceof Type samType))
+                        continue;
+
+                    var returnType = Type.getReturnType(indy.desc);
+                    if (returnType.getSort() != Type.OBJECT)
+                        continue;
+
+                    var samId = MemberUtils.fullMethod(returnType.getInternalName(), indy.name, samType.getDescriptor());
+                    if (Mappings.METHOD.containsOld(samId)) {
+                        indy.name = Mappings.METHOD.retrieve(samId).value();
+                    }
+                }
+            }
+        }
     }
 
     private void mapMethods(Context context, JClass clazz) {
@@ -70,24 +108,44 @@ public class MethodRenameTransformer extends Transformer {
         return context.dictionary().newMethodName(prefix.value(), clazz, method.desc());
     }
 
-    
+    private boolean isRecordAccessor(JClass owner, JMethod method) {
+        if (!owner.isRecord() || owner.core().recordComponents == null)
+            return false;
+
+        for (var comp : owner.core().recordComponents) {
+            if (comp.name.equals(method.name()) && ("()" + comp.descriptor).equals(method.desc())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean skipHierarchy(JMethod method, Set<JClass> impactedClasses) {
         if(method.owner().isLibMethod(method))
             return true;
 
-        
+        var targetName = method.name();
+        var targetDesc = method.desc();
+        var sig = targetName + targetDesc;
+        if (SERIALIZATION_METHODS.contains(sig))
+            return true;
+
         for(var member : impactedClasses) {
-            var opt = member.findMethod(method.name(), method.desc());
-            if(opt.isPresent())
-                method = opt.get();
+            var current = member.findMethod(targetName, targetDesc).orElse(method);
+
+            if(member.isLibrary() || member.isLibMethod(current))
+                return true;
+
+            if(isRecordAccessor(member, current))
+                return true;
 
             if(Exclusions.RENAME_METHOD.excluded(member))
                 return true;
 
-            if(Exclusions.RENAME_METHOD.excluded(member, method))
+            if(Exclusions.RENAME_METHOD.excluded(member, current))
                 return true;
 
-            if(cantEditMethod(member, method, false, true))
+            if(cantEditMethod(member, current, false, true))
                 return true;
         }
 
@@ -95,14 +153,28 @@ public class MethodRenameTransformer extends Transformer {
     }
 
     private Set<JClass> impactedClasses(Context context, JClass clazz, JMethod method) {
-        var classes = new HashSet<>(clazz.children()); 
+        var classes = new HashSet<JClass>();
+        if (method.isPrivate() || method.isSpecial()) {
+            classes.add(clazz);
+            return classes;
+        }
+
+        var queue = new ArrayDeque<JClass>();
         classes.add(clazz);
+        queue.add(clazz);
 
-        for(var parent : clazz.parents()) {
-            if(!parent.hasMethodInTree(context, method))
-                continue;
-
-            classes.add(parent);
+        while (!queue.isEmpty()) {
+            var current = queue.poll();
+            for (var child : current.children()) {
+                if (classes.add(child)) {
+                    queue.add(child);
+                }
+            }
+            for (var parent : current.parents()) {
+                if (parent.hasMethodInTree(context, method) && classes.add(parent)) {
+                    queue.add(parent);
+                }
+            }
         }
 
         return classes;

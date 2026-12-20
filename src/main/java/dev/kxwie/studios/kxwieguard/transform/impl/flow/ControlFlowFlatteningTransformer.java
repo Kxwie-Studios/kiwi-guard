@@ -25,6 +25,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
     private final Setting<Boolean> useSalt = setting("useSalt", true);
 
     private final BiPredicate<ControlFlowGraph, Block> goodBlock = (graph, block) -> {
+        if(block.inTrap())          return false;
         if(block.inTrapHandler())   return false;
         if(block.inTrapEnd())       return false;
         if(block.expectsValue())    return false;
@@ -60,6 +61,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
                 fixLocals(method);
                 var grouped = grouped(graph);
                 int flattenerLocal = -1;
+                boolean flattenedAny = false;
 
                 for(var group : grouped) {
                     group = group.stream().filter(e -> goodBlock.test(graph, e)).toList();
@@ -78,18 +80,25 @@ public class ControlFlowFlatteningTransformer extends Transformer {
 
                     var dispatcher = new LabelNode();
                     var cases = new HashMap<LabelNode, Integer>();
+                    boolean saltUsable = useSalt.value()
+                            && method.hasSalt()
+                            && hasEnoughSaltEntropy(method.salt().value(), group.size());
 
                     for(var block : group) {
                         var list = new InsnList();
                         var lbl = new LabelNode();
-                        var key = uniqueInt(cases, method.hasSalt() ? method.salt().value() : Integer.MAX_VALUE);
+                        boolean useBlockSalt = saltUsable && method.canSalt(block);
 
-                        if(useSalt.value() && method.canSalt(block)) {
+                        int key;
+                        if(useBlockSalt) {
+                            int saltValue = method.salt().value();
+                            int rawKey = uniqueInt(cases, saltValue);
                             list.add(method.salt().load());
-                            list.add(context.properties().add(ASMUtils.pushInt(key), Property.IGNORE_INTEGER));
+                            list.add(context.properties().add(ASMUtils.pushInt(rawKey), Property.IGNORE_INTEGER));
                             list.add(new InsnNode(IAND));
-                            key = method.salt().value() & key;
+                            key = saltValue & rawKey;
                         } else {
+                            key = uniqueInt(cases, -1);
                             list.add(context.properties().add(ASMUtils.pushInt(key), Property.IGNORE_INTEGER));
                         }
 
@@ -107,11 +116,21 @@ public class ControlFlowFlatteningTransformer extends Transformer {
                     list.add(SwitchUtils.createLookupInvert(dispatcher, cases));
 
                     method.insns().add(list);
+                    flattenedAny = true;
                 }
 
-                markChange();
+                if (flattenedAny) {
+                    markChange();
+                }
             }
         }
+    }
+
+    private static boolean hasEnoughSaltEntropy(int saltValue, int groupSize) {
+        int bits = Integer.bitCount(saltValue);
+        if (bits >= 16)
+            return true;
+        return (1L << bits) >= (long) groupSize * 4L;
     }
 
     private int uniqueInt(Map<LabelNode, Integer> cases, int mask) {
@@ -130,7 +149,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
             if(block.start() == null)
                 continue;
 
-            map.computeIfAbsent(FrameString.generate(block.start()), _ -> new ArrayList<>()).add(block);
+            map.computeIfAbsent(FrameString.generate(block.start()), ignored -> new ArrayList<>()).add(block);
         }
 
         return map.values().stream().toList();

@@ -54,6 +54,7 @@ public class XorStringInitializer implements IStringInitializer {
 
         
         var innerLoop = new LabelNode();
+        var afterInnerLoop = new LabelNode();
         var loop = new LabelNode();
         var varLbl = new LabelNode();
 
@@ -74,7 +75,7 @@ public class XorStringInitializer implements IStringInitializer {
 
                 .label(new LabelNode())
                 ._const(lenStr)
-                .method(INVOKEVIRTUAL, "java/lang/String", "toCharArray", "()[C")
+                .method(INVOKEVIRTUAL, "java/lang/String", "toCharArray", "()[C").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 ._var(ASTORE, lenArrVar)
 
                 .label(new LabelNode())
@@ -98,17 +99,21 @@ public class XorStringInitializer implements IStringInitializer {
         builder._var(ISTORE, lenVar)
 
                 .label(new LabelNode())
-                ._var(ALOAD, strVar) 
+                ._var(ALOAD, strVar)
                 ._var(ILOAD, offsetVar)
                 ._var(ILOAD, offsetVar)
                 ._var(ILOAD, lenVar)
                 .iadd()
-                .method(INVOKEVIRTUAL, "java/lang/String", "substring", "(II)Ljava/lang/String;") 
-                .method(INVOKEVIRTUAL, "java/lang/String", "toCharArray", "()[C")
+                .method(INVOKEVIRTUAL, "java/lang/String", "substring", "(II)Ljava/lang/String;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
+                .method(INVOKEVIRTUAL, "java/lang/String", "toCharArray", "()[C").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 ._var(ASTORE, charsVar)
 
                 ._int(0)
                 ._var(ISTORE, jVar)
+
+                ._var(ALOAD, charsVar)
+                .arraylength()
+                .jump(IFLE, afterInnerLoop)
 
                 .label(innerLoop)
                 ._var(ILOAD, jVar)
@@ -157,14 +162,14 @@ public class XorStringInitializer implements IStringInitializer {
                 .arraylength()
                 .jump(IF_ICMPLT, innerLoop)
 
-                .label(new LabelNode())
+                .label(afterInnerLoop)
                 ._var(ALOAD, strArrVar)
                 ._var(ILOAD, iVar)
                 .type(NEW, "java/lang/String")
                 .dup()
                 ._var(ALOAD, charsVar)
                 .method(INVOKESPECIAL, "java/lang/String", "<init>", "([C)V")
-                .method(INVOKEVIRTUAL, "java/lang/String", "intern", "()Ljava/lang/String;")
+                .method(INVOKEVIRTUAL, "java/lang/String", "intern", "()Ljava/lang/String;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 .aastore()
 
                 .label(new LabelNode())

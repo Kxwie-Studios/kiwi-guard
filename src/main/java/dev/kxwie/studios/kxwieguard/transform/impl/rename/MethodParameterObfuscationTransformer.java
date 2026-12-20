@@ -1,14 +1,18 @@
 package dev.kxwie.studios.kxwieguard.transform.impl.rename;
 
+import dev.kxwie.studios.kxwieguard.analysis.ref.MethodCallNode;
 import dev.kxwie.studios.kxwieguard.context.Context;
 import dev.kxwie.studios.kxwieguard.exclude.Exclusions;
 import dev.kxwie.studios.kxwieguard.property.Property;
 import dev.kxwie.studios.kxwieguard.transform.Transformer;
+import dev.kxwie.studios.kxwieguard.tree.impl.JMethod;
 import dev.kxwie.studios.kxwieguard.utils.ASMUtils;
 import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.MethodInsnNode;
 
 import java.util.HashMap;
+import java.util.HashSet;
 
 public class MethodParameterObfuscationTransformer extends Transformer {
 
@@ -18,45 +22,52 @@ public class MethodParameterObfuscationTransformer extends Transformer {
 
     @Override
     public void transform(Context context) {
-        var remapped = new HashMap<String, String>();
+        var graph = context.referenceGraph().build();
+        var remappedByMethod = new HashMap<JMethod, String>();
 
         for (var clazz : context.classes()) {
             if (Exclusions.PARAMETER_OBFUSCATE.excluded(clazz)) continue;
+            if (clazz.isRecord() || clazz.isEnum()) continue;
 
             for (var method : clazz.methods()) {
-                if (cantEditMethod(clazz, method, true)) continue;
+                if (cantEditMethod(clazz, method, false)) continue;
+                if (method.isAbstract() || method.isNative()) continue;
                 if (Exclusions.PARAMETER_OBFUSCATE.excluded(method)) continue;
                 if (method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR)) continue;
 
                 if (!method.isNonHierarchical()) continue;
 
+                var refs = graph.refs(method);
+                if (refs.stream().anyMatch(MethodCallNode::cantEdit)) continue;
+
                 var oldDesc = method.desc();
-                var key = clazz.name() + "." + method.name() + oldDesc;
+                var candidateDesc = oldDesc.replace(")", "I)");
+                if (clazz.findMethod(method.name(), candidateDesc).isPresent()) continue;
 
                 method.allocParameter(Type.INT_TYPE);
+                method.removeAccessFlags(ACC_VARARGS);
 
-                remapped.put(key, method.desc());
+                remappedByMethod.put(method, method.desc());
                 markChange();
             }
         }
 
-        if (remapped.isEmpty()) return;
+        if (remappedByMethod.isEmpty()) return;
 
-        for (var clazz : context.jarClasses()) {
-            for (var method : clazz.methods()) {
-                for (var insn : method.insns()) {
-                    if (!(insn instanceof MethodInsnNode call)) continue;
+        var modifiedCalls = new HashSet<MethodInsnNode>();
+        for (var entry : remappedByMethod.entrySet()) {
+            var target = entry.getKey();
+            var newDesc = entry.getValue();
 
-                    var key = call.owner + "." + call.name + call.desc;
-                    var newDesc = remapped.get(key);
-                    if (newDesc == null) continue;
+            for (var ref : graph.refs(target)) {
+                if (!(ref.insn() instanceof MethodInsnNode call)) continue;
+                if (!modifiedCalls.add(call)) continue;
 
-                    call.desc = newDesc;
+                call.desc = newDesc;
 
-                    var push = new org.objectweb.asm.tree.InsnList();
-                    push.add(ASMUtils.pushInt(0));
-                    method.insns().insertBefore(call, push);
-                }
+                var push = new InsnList();
+                push.add(ASMUtils.pushInt(0));
+                ref.caller().insns().insertBefore(call, push);
             }
         }
     }

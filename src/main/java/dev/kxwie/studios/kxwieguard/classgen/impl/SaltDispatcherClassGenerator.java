@@ -29,6 +29,8 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
 
     @Override
     public JClass create(Context context) {
+        fakeValues.clear();
+        indyClass = null;
         clazz = context.createClass("java/lang/Object", ACC_PUBLIC);
         var classValues         = clazz.createField(PRIVATE_STATIC, context.dictionary().newFieldName(clazz, MAP_TYPE), MAP_TYPE);
         var initializedValues   = clazz.createField(PRIVATE_STATIC, context.dictionary().newFieldName(clazz, MAP_TYPE), MAP_TYPE);
@@ -50,7 +52,7 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
                 continue;
 
             var list = new InsnBuilder();
-            if(c.hasFirstInitializerClass()) {
+            if(c.hasFirstInitializerClass() && c.getFirstInitializerClass().hasSalt()) {
                 
                 list.label(new LabelNode())
                         .method(INVOKESTATIC, "java/lang/invoke/MethodHandles", "lookup", "()Ljava/lang/invoke/MethodHandles$Lookup;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
@@ -86,15 +88,14 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
                 .field(PUTSTATIC, clazz.name(), classValues.name(), classValues.desc())
 
                 .label(new LabelNode())
-                .type(NEW, "java/util/HashMap")
+                .type(NEW, "java/util/concurrent/ConcurrentHashMap")
                 .dup()
-                .method(INVOKESPECIAL, "java/util/HashMap", "<init>", "()V")
+                .method(INVOKESPECIAL, "java/util/concurrent/ConcurrentHashMap", "<init>", "()V")
                 .field(PUTSTATIC, clazz.name(), initializedValues.name(), initializedValues.desc())
 
                 .label(new LabelNode())
                 .method(INVOKESTATIC, clazz.name(), initializerMethod.name(), initializerMethod.desc());
 
-        builder.add(new LabelNode())._return();
         clinit.insns().insert(builder.result());
     }
 
@@ -102,12 +103,12 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
         var desc = "(Ljava/lang/Object;I)I";
         var method = clazz.createMethod(PUBLIC_STATIC, context.dictionary().newMethodName(clazz, desc), desc);
 
-        
-        var objLocal = method.allocVar(Type.INT_TYPE);
+
+        var objLocal = method.allocVar();
         var nLocal = method.allocVar(Type.INT_TYPE);
 
         var traces = method.allocVar();
-        var traceClassHash = method.allocVar();
+        var traceClassHash = method.allocVar(Type.LONG_TYPE);
         var hash = method.allocVar(Type.INT_TYPE);
 
         
@@ -194,8 +195,7 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
         var desc = "(Ljava/lang/Object;I)I";
         var method = clazz.createMethod(PUBLIC_STATIC, context.dictionary().newMethodName(clazz, desc), desc);
 
-        
-        var objLocal = method.allocVar(Type.INT_TYPE);
+        var objLocal = method.allocVar();
         var nLocal = method.allocVar(Type.INT_TYPE);
 
         
@@ -278,7 +278,12 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
                     .field(PUTSTATIC, clazz.name(), indyDispatcherClassField.name(), indyDispatcherClassField.desc());
         }
 
-        clinit.insns().insertBefore(clinit.insns().getLast().getPrevious(), builder.result());
+        var last = clinit.insns().getLast();
+        if (last != null) {
+            clinit.insns().insertBefore(last, builder.result());
+        } else {
+            clinit.insns().add(builder.result());
+        }
     }
 
     private JMethod generateHasher(Context context) {

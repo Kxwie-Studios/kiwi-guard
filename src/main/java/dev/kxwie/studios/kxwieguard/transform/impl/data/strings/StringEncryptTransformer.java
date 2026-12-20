@@ -45,20 +45,27 @@ public class StringEncryptTransformer extends Transformer {
                 continue;
 
             var strings = new ArrayList<String>();
+            int packedUtf8Bytes = 0;
             var fieldName = context.dictionary().newFieldName(clazz, "[Ljava/lang/String;");
 
-            var initializer = initializers.get(random.nextInt(initializers.size())).get(); 
-            var decryptor = decryptors.get(random.nextInt(decryptors.size())).get(); 
+            var initializer = initializers.get(random.nextInt(initializers.size())).get();
+            var decryptor = decryptors.get(random.nextInt(decryptors.size())).get();
             decryptor.setName(context.dictionary().newMethodName(clazz, decryptor.getDescriptor()));
 
             for(var method : clazz.methods()) {
                 if(Exclusions.STRING_ENCRYPTION.excluded(method))
                     continue;
 
+                if(method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR))
+                    continue;
+
                 if(translateConcat.value())
                     ASMUtils.translateConcatenation(method);
 
                 var frames = method.frames(context);
+                if (frames == null)
+                    continue;
+
                 for(var insn : method.insns()) {
                     if(!(insn instanceof LdcInsnNode ldc && ldc.cst instanceof String str))
                         continue;
@@ -69,13 +76,16 @@ public class StringEncryptTransformer extends Transformer {
                     if(str.length() < minLength.value())
                         continue;
 
-                    if(str.length() > Character.MAX_VALUE) {
-                        Logger.warn("String constant in '%s' too big for string encryption.", method.fullOriginalName());
+                    // Worst-case Modified UTF-8 after XOR encryption is 3 bytes per char.
+                    int worstCaseBytes = str.length() * 3;
+                    if(str.length() > Character.MAX_VALUE || packedUtf8Bytes + worstCaseBytes > 60000) {
+                        Logger.warn("String constant in '%s' skipped to stay under CONSTANT_Utf8 size limit.", method.fullOriginalName());
                         continue;
                     }
 
                     method.insns().insertBefore(ldc, decryptor.addAndCall(context, method, ldc, frames, strings, str));
                     method.insns().remove(ldc);
+                    packedUtf8Bytes += worstCaseBytes;
                     markChange();
                 }
             }

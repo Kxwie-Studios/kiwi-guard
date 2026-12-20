@@ -18,6 +18,7 @@ import org.objectweb.asm.tree.*;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -30,6 +31,7 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
     private final List<Arg> args = new ArrayList<>(List.of(
             Arg.INDEX, Arg.KEY1, Arg.KEY2)
     );
+    private final Map<Arg, String> argTypes = new EnumMap<>(Arg.class);
 
     public PolymorphicStringDecryptor() {
         this.idxXor = random.nextInt(Character.MAX_VALUE);
@@ -47,18 +49,21 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
         for(int i = 0; i < masks; i++) {
             stack.push(types.get(random.nextInt(types.size())).get());
         }
-        args.forEach(Arg::reset);
-        Collections.shuffle(args);
+        for (var arg : args) {
+            argTypes.put(arg, arg.randomType());
+        }
+        Collections.shuffle(args, random);
     }
 
     @Override
     public void generate(Context context, JClass clazz, String fieldName, String cacheName) {
-        var method = clazz.createMethod(ACC_PRIVATE | ACC_STATIC, name, getDescriptor());
+        int access = (clazz.isInterface() ? ACC_PUBLIC : ACC_PRIVATE) | ACC_STATIC;
+        var method = clazz.createMethod(access, name, getDescriptor());
 
-        
-        var idxValVar = -1; 
-        var xorValueVar = -1; 
-        var keyParamVar = -1; 
+
+        var idxValVar = -1;
+        var xorValueVar = -1;
+        var keyParamVar = -1;
 
         for(var arg : args) {
             switch (arg) {
@@ -77,8 +82,9 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
         var iVar = method.allocVar(Type.INT_TYPE);
         var valueVar = method.allocVar(Type.INT_TYPE);
 
-        
+
         var loop = new LabelNode();
+        var afterLoop = new LabelNode();
         var newTraceLabel = new LabelNode();
         var exitLabel = new LabelNode();
 
@@ -148,6 +154,11 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
                 ._int(0)
                 ._var(ISTORE, iVar)
 
+                .label(new LabelNode())
+                ._var(ALOAD, charArrVar)
+                .arraylength()
+                .jump(IFLE, afterLoop)
+
                 .label(loop)
                 ._var(ALOAD, charArrVar)
                 ._var(ILOAD, iVar)
@@ -177,7 +188,7 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
                 .arraylength()
                 .jump(IF_ICMPLT, loop)
 
-                .label(new LabelNode())
+                .label(afterLoop)
                 .type(NEW, "java/lang/String")
                 .dup()
                 ._var(ALOAD, charArrVar)
@@ -186,11 +197,12 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
                 ._areturn()
 
                 ;
+        method.properties().add(Property.STRING_DECRYPTOR);
     }
 
     @Override
     public InsnList addAndCall(Context context, JMethod method, AbstractInsnNode callSite, Map<AbstractInsnNode, SimpleFrame> frames, List<String> strings, String str) {
-        
+
         var callerClass = method.owner().name().replace('/', '.');
         var callerMethod = method.name();
         var traceKey = ((callerClass.hashCode() ^ callerMethod.hashCode()) >> 16) ^ traceXor;
@@ -198,7 +210,8 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
         var idx = strings.size();
 
         var idxVal = idx ^ idxXor;
-        var firstKey = random.nextInt(Character.MAX_VALUE);
+        var key1Bound = "S".equals(argTypes.get(Arg.KEY1)) ? Short.MAX_VALUE : Character.MAX_VALUE;
+        var firstKey = random.nextInt(key1Bound);
 
         var list = new InsnList();
         for(var arg : args) {
@@ -242,7 +255,7 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
     public String getDescriptor() {
         var format = new StringBuilder("(");
         for(var arg : args) {
-            format.append(arg.type());
+            format.append(argTypes.get(arg));
         }
         return format + ")Ljava/lang/String;";
     }
@@ -250,19 +263,13 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
     private enum Arg {
         INDEX("CCCI"), KEY1("CCSSSI"), KEY2("I");
         private final String possibleTypes;
-        private String type;
 
         Arg(String possibleTypes) {
             this.possibleTypes = possibleTypes;
-            reset();
         }
 
-        public String type() {
-            return type;
-        }
-
-        public void reset() {
-            this.type = String.valueOf(possibleTypes.charAt(random.nextInt(possibleTypes.length())));
+        public String randomType() {
+            return String.valueOf(possibleTypes.charAt(random.nextInt(possibleTypes.length())));
         }
     }
 }

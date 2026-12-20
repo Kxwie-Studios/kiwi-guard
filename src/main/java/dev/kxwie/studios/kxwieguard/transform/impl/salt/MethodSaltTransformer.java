@@ -55,6 +55,8 @@ public class MethodSaltTransformer extends Transformer {
 
                 var caller = ref.caller();
                 var frames = caller.frames(context);
+                if (frames == null)
+                    continue;
 
                 salt(context, caller, salt, call, frames);
             }
@@ -96,16 +98,19 @@ public class MethodSaltTransformer extends Transformer {
 
         
         for(var method : clazz.methods()) {
-            if(toCheck.contains(method)) 
+            if(toCheck.contains(method))
                 continue;
 
-            var duplicateOpt = toCheck.stream()
-                    .filter(e -> e != method)                    
-                    .filter(e -> e.name().equals(method.name())) 
-                    .filter(e -> e.desc().equals(method.desc().replace(")", "I)"))) 
-                    .findAny();
-
-            if(duplicateOpt.isPresent()) 
+            var newDesc = method.desc().replace(")", "I)");
+            var impacted = impactedClasses(context, clazz, method);
+            boolean collision = false;
+            for (var member : impacted) {
+                if (member.findMethod(method.name(), newDesc).isPresent()) {
+                    collision = true;
+                    break;
+                }
+            }
+            if(collision)
                 continue;
 
             registerMethodTree(context, clazz, method, saltedMethods);
@@ -151,21 +156,25 @@ public class MethodSaltTransformer extends Transformer {
         if(method.owner().isLibMethod(method))
             return true;
 
+        var targetName = method.name();
+        var targetDesc = method.desc();
+
         for(var member : impactedClasses) {
-            var opt = member.findMethod(method.name(), method.desc());
-            if(opt.isPresent())
-                method = opt.get();
+            var current = member.findMethod(targetName, targetDesc).orElse(method);
+
+            if(member.isLibMethod(current))
+                return true;
 
             if(Exclusions.METHOD_SALTING.excluded(member))
                 return true;
 
-            if(Exclusions.METHOD_SALTING.excluded(member, method))
+            if(Exclusions.METHOD_SALTING.excluded(member, current))
                 return true;
 
-            if(cantEditMethod(member, method, true))
+            if(cantEditMethod(member, current, false))
                 return true;
 
-            var refs = graph.refs(method);
+            var refs = graph.refs(current);
             if (refs.stream().anyMatch(MethodCallNode::cantEdit))
                 return true;
         }

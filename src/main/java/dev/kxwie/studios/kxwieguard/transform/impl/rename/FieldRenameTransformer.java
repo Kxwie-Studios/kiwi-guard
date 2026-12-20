@@ -13,6 +13,7 @@ import dev.kxwie.studios.kxwieguard.utils.MemberUtils;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Random;
@@ -131,15 +132,22 @@ public class FieldRenameTransformer extends Transformer {
         if(field.owner().isLibField(field))
             return true;
 
+        if(field.name().equals("serialVersionUID") && field.desc().equals("J"))
+            return true;
+
+        var targetName = field.name();
+        var targetDesc = field.desc();
+
         for(var member : impactedClass) {
-            var opt = member.findField(field.name(), field.desc());
-            if(opt.isPresent())
-                field = opt.get();
+            var current = member.findField(targetName, targetDesc).orElse(field);
+
+            if(member.isLibrary() || member.isLibField(current))
+                return true;
 
             if(Exclusions.RENAME_FIELD.excluded(member))
                 return true;
 
-            if(Exclusions.RENAME_FIELD.excluded(member, field))
+            if(Exclusions.RENAME_FIELD.excluded(member, current))
                 return true;
         }
 
@@ -147,14 +155,28 @@ public class FieldRenameTransformer extends Transformer {
     }
 
     private Set<JClass> impactedClasses(Context context, JClass clazz, JField field) {
-        var classes = new HashSet<>(clazz.children());
+        var classes = new HashSet<JClass>();
+        if (field.isPrivate()) {
+            classes.add(clazz);
+            return classes;
+        }
+
+        var queue = new ArrayDeque<JClass>();
         classes.add(clazz);
+        queue.add(clazz);
 
-        for(var parent : clazz.parents()) {
-            if(!parent.hasFieldInTree(context, field))
-                continue;
-
-            classes.add(parent);
+        while (!queue.isEmpty()) {
+            var current = queue.poll();
+            for (var child : current.children()) {
+                if (classes.add(child)) {
+                    queue.add(child);
+                }
+            }
+            for (var parent : current.parents()) {
+                if (parent.hasFieldInTree(context, field) && classes.add(parent)) {
+                    queue.add(parent);
+                }
+            }
         }
 
         return classes;
