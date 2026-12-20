@@ -1,6 +1,6 @@
 # KxwieGuard
 
-Java bytecode obfuscator targeting Java 21+ built on ASM 9. It reads a compiled JAR alongside its dependency classpath, runs a configurable multi-pass transformation pipeline, and writes out a remapped and obfuscated JAR with updated manifests and Fabric metadata.
+Java bytecode obfuscator targeting Java 21+ built on ASM 9. It reads a compiled JAR alongside its dependency classpath, executes a configurable 20-pass transformation pipeline, optionally verifies every emitted class with ASM `CheckClassAdapter`, and exports a remapped JAR with ProGuard-compatible mappings.
 
 ## Requirements
 
@@ -18,9 +18,9 @@ The repository includes the Maven Wrapper, so a local Maven installation is not 
 .\mvnw.cmd package
 ```
 
-This runs the test suite and outputs a shaded JAR at `target/kxwieguard-1.0.0.jar`.
+This runs the JUnit 5 test suite and outputs a shaded JAR at `target/kxwieguard-2.0.0.jar`.
 
-To run tests only (unit tests plus end-to-end compile, obfuscate, ASM `CheckClassAdapter` verification, and isolated `URLClassLoader` execution):
+To run tests only (unit tests plus end-to-end compile, obfuscate, ASM bytecode verification, and isolated `URLClassLoader` execution):
 
 ```bash
 ./mvnw test
@@ -32,7 +32,7 @@ Place configuration files inside a `workspace/` directory next to the working di
 
 ```text
 .
-├── kxwieguard-1.0.0.jar
+├── kxwieguard-2.0.0.jar
 ├── in.jar
 ├── libs/
 └── workspace/
@@ -45,7 +45,7 @@ Place configuration files inside a `workspace/` directory next to the working di
 Run KxwieGuard from the command line:
 
 ```bash
-java -jar kxwieguard-1.0.0.jar --config=config.json --exclusions=exclusions.json --references=references.json
+java -jar kxwieguard-2.0.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
 ```
 
 ### CLI Options
@@ -57,9 +57,11 @@ java -jar kxwieguard-1.0.0.jar --config=config.json --exclusions=exclusions.json
 | `--references=<file>` | No | Target patterns for `referenceObfuscate`, resolved under `workspace/` |
 | `--initOrder=<file>` | No | Class initialization order pairs for `classSalting`, resolved under `workspace/` |
 | `--javaPath=<dir>` | No | Custom JDK home (`jmods/` on Java 9+ or `rt.jar` on Java 8); defaults to the current runtime `jrt:/` |
+| `--seed=<long>` | No | Deterministic 64-bit RNG seed for reproducible builds |
+| `--verify` | No | Run ASM `CheckClassAdapter` verification on every exported class before completing |
 | `--skipUpdateCheck` | No | Skip checking GitHub Releases on startup |
 
-After a run finishes, KxwieGuard exports class, field, method, and salt mappings to `workspace/mappings/latest.txt`.
+After a run finishes, KxwieGuard exports mappings to both `workspace/mappings/latest.txt` and ProGuard format at `workspace/mappings/proguard.map`.
 
 ## Configuration (`workspace/config.json`)
 
@@ -74,11 +76,12 @@ After a run finishes, KxwieGuard exports class, field, method, and salt mappings
   "computeFrames": true,
   "watermark": "",
   "aggressiveOverload": true,
+  "verifyOutput": true,
   "transformers": {
     "trim": { "enabled": true, "classes": true, "fields": true, "methods": true },
     "renameFields": { "enabled": true, "preserveRecordNames": true, "prefix": "", "shuffle": true },
     "renameMethods": { "enabled": true, "prefix": "", "shuffle": true },
-    "renameClasses": { "enabled": true, "prefix": "", "randomize": true },
+    "renameClasses": { "enabled": true, "prefix": "", "randomize": true, "widenAccess": true },
     "localNames": { "enabled": true },
     "lineNumbers": { "enabled": true, "remove": true },
     "methodSalting": { "enabled": true },
@@ -86,13 +89,15 @@ After a run finishes, KxwieGuard exports class, field, method, and salt mappings
     "methodParameterObfuscate": { "enabled": true },
     "fixConstants": { "enabled": true },
     "integerEncrypt": { "enabled": true },
-    "encryptStrings": { "enabled": true, "translateConcat": true, "minLength": 2 },
+    "obfuscateNumbers": { "enabled": true, "longs": true, "floats": true, "doubles": true },
+    "encryptStrings": { "enabled": true, "translateConcat": true, "minLength": 2, "mode": "mixed" },
     "controlFlowFlatten": { "enabled": true, "useSalt": true },
     "controlFlowShuffle": { "enabled": true },
-    "bogusJumps": { "enabled": true },
+    "bogusJumps": { "enabled": true, "density": 8 },
     "exceptionFlow": { "enabled": true },
     "cleanDeadCode": { "enabled": true },
-    "referenceObfuscate": { "enabled": true }
+    "referenceObfuscate": { "enabled": true },
+    "stripMetadata": { "enabled": true, "stripSourceFile": true, "stripSignatures": false, "stripInnerClasses": false, "markSynthetic": true }
   }
 }
 ```
@@ -101,24 +106,26 @@ After a run finishes, KxwieGuard exports class, field, method, and salt mappings
 
 | Key | Settings | Behavior |
 | :--- | :--- | :--- |
-| `trim` | `classes`, `fields`, `methods` | Removes unreferenced private/non-hierarchical members and unreferenced empty classes |
+| `trim` | `classes`, `fields`, `methods` | Removes unreferenced non-hierarchical members and unreferenced empty classes |
 | `renameFields` | `preserveRecordNames`, `prefix`, `shuffle` | Renames fields across class hierarchies; optionally updates Java record `ObjectMethods` names |
 | `renameMethods` | `prefix`, `shuffle` | Renames methods across inheritance trees, preserving library overrides, record accessors, and `LambdaMetafactory` SAM names |
-| `renameClasses` | `prefix`, `randomize` | Renames classes and updates `META-INF/MANIFEST.MF` and `fabric.mod.json` entrypoints |
+| `renameClasses` | `prefix`, `randomize`, `widenAccess` | Renames classes, optionally widens package-private access across packages, and updates `MANIFEST.MF` and `fabric.mod.json` |
 | `localNames` | — | Clears `LocalVariableTable` and method parameter metadata |
 | `lineNumbers` | `remove` | Strips line number tables (`true`) or randomizes line numbers (`false`) |
 | `methodSalting` | — | Injects an `int` salt parameter propagated across call sites |
-| `classSalting` | `unifyAccess` | Adds per-class runtime salt fields initialized via a generated dispatcher |
-| `methodParameterObfuscate` | — | Appends an extra `int` parameter to non-hierarchical methods and updates call sites |
+| `classSalting` | `unifyAccess` | Adds per-class runtime salt fields initialized via a chunked dispatcher with dynamic init-order lookup |
+| `methodParameterObfuscate` | — | Appends an extra `int` parameter to non-hierarchical methods and rewrites call sites |
 | `fixConstants` | — | Moves `ConstantValue` static field initializers into `<clinit>` so later passes can encrypt them |
 | `integerEncrypt` | — | Encrypts integer pushes into a class-scoped packed array unpacked at `<clinit>` |
-| `encryptStrings` | `translateConcat`, `minLength` | Translates `StringConcatFactory` indys to `StringBuilder` and encrypts string constants with caller-bound decryptors |
+| `obfuscateNumbers` | `longs`, `floats`, `doubles` | Obfuscates `long`, `float`, and `double` constants using salt-coupled XOR masks and raw-bit conversions |
+| `encryptStrings` | `translateConcat`, `minLength`, `mode` | Translates `StringConcatFactory` indys to `StringBuilder` and encrypts strings (`mixed`, `default`, `xor`, `aes`) with caller-bound decryptors |
 | `controlFlowFlatten` | `useSalt` | Routes blocks with matching stack frames through a `LOOKUPSWITCH` dispatcher |
 | `controlFlowShuffle` | — | Reorders basic blocks in methods without try-catch tables and repairs fall-through jumps |
-| `bogusJumps` | — | Inserts opaque `x ^ x != 0` dead branches |
-| `exceptionFlow` | — | Attaches bogus `TryCatchBlockNode` ranges backed by rethrow handlers |
+| `bogusJumps` | `density` | Inserts salt-seeded number-theoretic opaque predicate dead branches |
+| `exceptionFlow` | — | Attaches bogus `TryCatchBlockNode` ranges backed by out-of-range rethrow handlers |
 | `cleanDeadCode` | — | Removes unreachable instructions and prunes dead try-catch entries |
 | `referenceObfuscate` | — | Rewrites matched method and field accesses to `invokedynamic` with XOR-encrypted target descriptors |
+| `stripMetadata` | `stripSourceFile`, `stripSignatures`, `stripInnerClasses`, `markSynthetic` | Strips debug/identifying attributes and marks obfuscated members `ACC_SYNTHETIC` |
 
 ## Exclusions (`workspace/exclusions.json`)
 
@@ -149,7 +156,7 @@ Rules match original internal names (`/` separators). `*` acts as a wildcard, an
 }
 ```
 
-Both legacy keys (`renameClass`, `renameField`, `renameMethod`, `stringEncrypt`) and transformer config keys (`renameClasses`, `renameFields`, `renameMethods`, `encryptStrings`, `cleanDeadCode`) are accepted.
+Both legacy keys (`renameClass`, `renameField`, `renameMethod`, `stringEncrypt`) and transformer config keys (`renameClasses`, `renameFields`, `renameMethods`, `encryptStrings`, `obfuscateNumbers`, `stripMetadata`, `cleanDeadCode`) are accepted.
 
 ## Reference Targets (`workspace/references.json`)
 
@@ -174,6 +181,6 @@ Optional `[before, after]` pairs used by `classSalting` when one class is guaran
 
 ## Notes
 
-- Keep `computeFrames: true` enabled unless you have a specific reason to disable stack map recomputation.
+- Keep `computeFrames: true` and `verifyOutput: true` enabled in CI pipelines.
 - Exclude classes or methods invoked via reflection, serialization, or external plugin loaders (`trim`, `rename*`, `methodSalting`, `methodParameterObfuscate`).
 - Signed input JARs have `META-INF/*.SF`, `*.RSA`, `*.DSA`, and `*.EC` stripped on export because modified bytecode invalidates existing signatures.
