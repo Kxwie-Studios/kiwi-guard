@@ -16,8 +16,6 @@ import dev.kxwie.studios.kxwieguard.transform.impl.salt.ClassSaltTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.salt.MethodSaltTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.strip.LineNumberTransformer;
 import dev.kxwie.studios.kxwieguard.transform.impl.strip.LocalVariableNameTransformer;
-import dev.test.transform.MethodParameterObfuscationTransformer;
-import dev.test.transform.TestTransformer;
 
 public class TestMain {
     public static void main(String[] args) {
