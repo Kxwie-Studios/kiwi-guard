@@ -42,3 +42,5 @@ build/
 *.jar
 *.MF
 out/
+dependency-reduced-pom.xml
+workspace/mappings/
