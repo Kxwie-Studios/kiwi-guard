@@ -11,6 +11,9 @@ public class AggressiveDictionary implements IDictionary {
     private int classCounter = 0;
 
     public AggressiveDictionary(Context context, String dictionary) {
+        if (dictionary == null || dictionary.isEmpty())
+            throw new IllegalArgumentException("Dictionary must not be null or empty");
+
         this.context = context;
         this.dictionary = dictionary;
     }
@@ -79,7 +82,7 @@ public class AggressiveDictionary implements IDictionary {
     }
 
     private boolean isClassMapped(String name) {
-        return context.hasJarClass(name) || Mappings.CLASS.containsNew(name);
+        return context.hasClass(name) || Mappings.CLASS.containsNew(name);
     }
 
     private boolean isFieldMapped(JClass owner, String name, String desc) {
@@ -88,15 +91,15 @@ public class AggressiveDictionary implements IDictionary {
             if(Mappings.FIELD.getMappings().values().stream().anyMatch(e -> e.key().equals(mappedName)))
                 return true;
 
-            if(member.fields().stream().anyMatch(e -> e.name().equals(name)))
+            if(member.fields().stream().anyMatch(e -> e.name().equals(name) && e.desc().equals(desc)))
                 return true;
         }
 
         var mappedName = "%s.%s %s".formatted(owner.name(), name, desc);
-        if(Mappings.FIELD.getMappings().values().stream().anyMatch(e -> e.key().startsWith(mappedName)))
+        if(Mappings.FIELD.getMappings().values().stream().anyMatch(e -> e.key().equals(mappedName)))
             return true;
 
-        return owner.fields().stream().anyMatch(e -> e.name().equals(name));
+        return owner.fields().stream().anyMatch(e -> e.name().equals(name) && e.desc().equals(desc));
     }
 
     private boolean isMethodMapped(JClass owner, String name, String desc) {
@@ -105,20 +108,20 @@ public class AggressiveDictionary implements IDictionary {
             if(Mappings.METHOD.getMappings().values().stream().anyMatch(e -> e.key().equals(mappedName)))
                 return true;
 
-            if(member.methods().stream().anyMatch(e -> e.name().equals(name)))
+            if(member.methods().stream().anyMatch(e -> e.name().equals(name) && e.desc().equals(desc)))
                 return true;
         }
 
         var mappedName = "%s.%s%s".formatted(owner.name(), name, desc);
-        if(Mappings.METHOD.getMappings().values().stream().anyMatch(e -> e.key().startsWith(mappedName)))
+        if(Mappings.METHOD.getMappings().values().stream().anyMatch(e -> e.key().equals(mappedName)))
             return true;
 
-        return owner.methods().stream().anyMatch(e -> e.name().equals(name));
+        return owner.methods().stream().anyMatch(e -> e.name().equals(name) && e.desc().equals(desc));
     }
 
     @Override
     public void revertClass() {
-        
+        classCounter--;
     }
 
     @Override

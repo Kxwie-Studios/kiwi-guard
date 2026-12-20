@@ -6,10 +6,12 @@ import com.google.gson.JsonPrimitive;
 import dev.kxwie.studios.kxwieguard.context.Context;
 import dev.kxwie.studios.kxwieguard.file.Writer;
 import dev.kxwie.studios.kxwieguard.log.Logger;
+import dev.kxwie.studios.kxwieguard.transform.Transformer;
 import dev.kxwie.studios.kxwieguard.transform.TransformerOrder;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.HashMap;
 
 public class ConfigWriter implements Writer {
     private final String configPath;
@@ -23,25 +25,35 @@ public class ConfigWriter implements Writer {
     @Override
     public void write() throws IOException {
         var configFile = Context.getFromWorkspace(configPath);
+        if (configFile.getParentFile() != null && !configFile.getParentFile().exists()) {
+            configFile.getParentFile().mkdirs();
+        }
         if(!configFile.exists() && !configFile.createNewFile())
             throw new IOException("Couldn't create config file " + configPath);
 
         var configObject = new JsonObject();
         var transformerJson = new JsonObject();
 
-        configObject.add("in", new JsonPrimitive(context.in()));
-        configObject.add("out", new JsonPrimitive(context.out()));
-        configObject.add("libs", new JsonPrimitive(context.libs()));
+        configObject.add("in", new JsonPrimitive(context.in() != null ? context.in() : ""));
+        configObject.add("out", new JsonPrimitive(context.out() != null ? context.out() : ""));
+        configObject.add("libs", new JsonPrimitive(context.libs() != null ? context.libs() : ""));
         configObject.add("dictionary", new JsonPrimitive(context.dictionaryString()));
         configObject.add("computeFrames", new JsonPrimitive(context.doesComputeFrames()));
-        configObject.add("watermark", new JsonPrimitive(context.watermark()));
+        configObject.add("watermark", new JsonPrimitive(context.watermark() != null ? context.watermark() : ""));
         configObject.add("aggressiveOverload", new JsonPrimitive(context.aggressiveOverload()));
 
-        for(var transformer : TransformerOrder.transformers()) {
-            var transformerObject = new JsonObject();
-            transformerObject.add("enabled", new JsonPrimitive(context.transformers().contains(transformer)));
+        var activeByKey = new HashMap<String, Transformer>();
+        for (var active : context.transformers()) {
+            activeByKey.put(active.key(), active);
+        }
 
-            for(var setting : transformer.settings()) {
+        for(var template : TransformerOrder.createTransformers()) {
+            var active = activeByKey.get(template.key());
+            var source = active != null ? active : template;
+            var transformerObject = new JsonObject();
+            transformerObject.add("enabled", new JsonPrimitive(active != null));
+
+            for(var setting : source.settings()) {
                 switch (setting.value()) {
                     case String s -> transformerObject.add(setting.key(), new JsonPrimitive(s));
                     case Integer i -> transformerObject.add(setting.key(), new JsonPrimitive(i));
@@ -49,7 +61,7 @@ public class ConfigWriter implements Writer {
                     default -> {}
                 }
             }
-            transformerJson.add(transformer.key(), transformerObject);
+            transformerJson.add(source.key(), transformerObject);
         }
 
         configObject.add("transformers", transformerJson);

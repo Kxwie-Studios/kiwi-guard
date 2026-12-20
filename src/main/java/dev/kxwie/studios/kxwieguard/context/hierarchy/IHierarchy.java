@@ -30,10 +30,12 @@ public interface IHierarchy {
             return;
 
         used.add(clazz.name());
-        if(clazz.superName() != null && !clazz.isInterface())
+        if(clazz.superName() != null && context.hasClass(clazz.superName()))
             trace(context, context.forName(clazz.superName()), used);
 
         for(var itf : clazz.interfaces()) {
+            if (!context.hasClass(itf))
+                continue;
             var itfClass = context.forName(itf);
             trace(context, itfClass, used);
         }

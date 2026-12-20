@@ -10,6 +10,9 @@ public class SimpleDictionary implements IDictionary {
     private int classCounter = 0;
 
     public SimpleDictionary(Context context, String dictionary) {
+        if (dictionary == null || dictionary.isEmpty())
+            throw new IllegalArgumentException("Dictionary must not be null or empty");
+
         this.context = context;
         this.dictionary = dictionary;
     }
@@ -26,7 +29,7 @@ public class SimpleDictionary implements IDictionary {
     }
 
     private boolean isClassMapped(String name) {
-        return context.hasJarClass(name) || Mappings.CLASS.containsNew(name);
+        return context.hasClass(name) || Mappings.CLASS.containsNew(name);
     }
 
     @Override

@@ -155,6 +155,9 @@ public class SimpleHierarchy implements IHierarchy {
 
     @Override
     public String commonSuperClass(String type1, String type2) {
+        if (type1.equals(type2))
+            return type1;
+
         if(type1.startsWith("[") || type2.startsWith("[")) {
             if(!type1.startsWith("[") || !type2.startsWith("["))
                 return object;
@@ -162,23 +165,24 @@ public class SimpleHierarchy implements IHierarchy {
             return commonArray(type1, type2);
         }
 
+        if(!context.hasClass(type1) || !context.hasClass(type2))
+            return object;
+
         var node = context.forName(type1);
         var other = context.forName(type2);
-        if(node == null || other == null)
-            return object;
 
-        
-        if(node.isInterface() || other.isInterface())
-            return object;
-
-        if (node.name().equals(other.name()))
-            return node.name();
-
-        
         if(node.parents().isEmpty())
             build(node);
         if(other.parents().isEmpty())
             build(other);
+
+        if(node.isAssignableFrom(other))
+            return node.name();
+        if(other.isAssignableFrom(node))
+            return other.name();
+
+        if(node.isInterface() || other.isInterface())
+            return object;
 
         var nodeClasses = new LinkedHashSet<JClass>();
         var otherClasses = new LinkedHashSet<JClass>();
@@ -195,47 +199,45 @@ public class SimpleHierarchy implements IHierarchy {
                 return clazz.name();
         }
 
-        return object; 
+        return object;
     }
 
     private String commonArray(String type1, String type2) {
         var t1 = Type.getObjectType(type1);
         var t2 = Type.getObjectType(type2);
-        if(t1.getDimensions() != t2.getDimensions())
-            return "[".repeat(Math.min(t1.getDimensions(), t2.getDimensions()) - 1) + "Ljava/lang/Object;";
+        int d1 = t1.getDimensions();
+        int d2 = t2.getDimensions();
+        var e1 = t1.getElementType();
+        var e2 = t2.getElementType();
 
-        var e1 = t1;
-        do {
-            e1 = e1.getElementType();
-        } while (e1.getSort() == Type.ARRAY);
-
-        var e2 = t2;
-        do {
-            e2 = e2.getElementType();
-        } while (e2.getSort() == Type.ARRAY);
-
-        if(e1.getSort() != e2.getSort())
-            return "[".repeat(Math.min(t1.getDimensions(), t2.getDimensions()) - 1) + "Ljava/lang/Object;";
-
-        if(e1.getSort() == Type.OBJECT) {
-            var common = commonSuperClass(e1.getInternalName(), e2.getInternalName());
-            return "[".repeat(t1.getDimensions()) + "L" + common + ";";
+        if (d1 != d2) {
+            int minDims = Math.min(d1, d2);
+            var shorterElem = (d1 < d2) ? e1 : e2;
+            int refDims = (shorterElem.getSort() == Type.OBJECT) ? minDims : minDims - 1;
+            return refDims <= 0 ? object : "[".repeat(refDims) + "Ljava/lang/Object;";
         }
 
-        return "[".repeat(t1.getDimensions()) + e2.getInternalName();
+        if (e1.getSort() == Type.OBJECT && e2.getSort() == Type.OBJECT) {
+            var common = commonSuperClass(e1.getInternalName(), e2.getInternalName());
+            return "[".repeat(d1) + "L" + common + ";";
+        }
+
+        if (e1.equals(e2)) {
+            return type1;
+        }
+
+        int refDims = d1 - 1;
+        return refDims <= 0 ? object : "[".repeat(refDims) + "Ljava/lang/Object;";
     }
 
     private void getSuperClasses(JClass clazz, Set<JClass> classes) {
         if(!classes.add(clazz))
             return;
 
-        if(clazz.superName() == null)
+        if(clazz.superName() == null || !context.hasClass(clazz.superName()))
             return;
 
         var superClazz = context.forName(clazz.superName());
-        if(superClazz == null)
-            return;
-
         getSuperClasses(superClazz, classes);
     }
 
@@ -251,6 +253,11 @@ public class SimpleHierarchy implements IHierarchy {
 
             clazz.methods().forEach(JMethod::clear);
             clazz.fields().forEach(JField::clear);
+        });
+        context.libraries().values().forEach(lib -> {
+            lib.children().clear();
+            lib.methods().forEach(m -> m.children().clear());
+            lib.fields().forEach(f -> f.children().clear());
         });
     }
 }

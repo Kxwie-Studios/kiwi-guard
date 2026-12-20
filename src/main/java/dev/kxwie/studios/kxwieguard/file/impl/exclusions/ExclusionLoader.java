@@ -23,11 +23,24 @@ public class ExclusionLoader implements Loader {
         }
 
         var configObject = new Gson().fromJson(Context.readWorkspaceString(exclusionPath), JsonObject.class);
+        if (configObject == null)
+            return;
+
         for(var elem : configObject.entrySet()) {
             var exclusion = Exclusions.fromKey(elem.getKey());
+            if (exclusion == null) {
+                Logger.warn("Unknown exclusion section `%s`, skipping.", elem.getKey());
+                continue;
+            }
+            if (!elem.getValue().isJsonObject())
+                continue;
+
             var exclusionObject = elem.getValue().getAsJsonObject();
 
             for(var type : exclusionObject.entrySet()) {
+                if (!type.getValue().isJsonArray())
+                    continue;
+
                 var typeStr = type.getKey();
                 var arr = type.getValue().getAsJsonArray();
 
@@ -47,6 +60,7 @@ public class ExclusionLoader implements Loader {
                             exclusion.addMethod(e.getAsString());
                         }
                     }
+                    default -> Logger.warn("Unknown exclusion target `%s` in `%s`, skipping.", typeStr, elem.getKey());
                 }
             }
         }

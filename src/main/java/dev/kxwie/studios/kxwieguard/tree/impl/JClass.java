@@ -95,6 +95,8 @@ public class JClass implements IAccessFlags, ISaltable<ClassSalt>, IHierarchical
 
     public void setLibrary() {
         this.library = true;
+        methods.forEach(JMethod::setLibrary);
+        fields.forEach(JField::setLibrary);
     }
 
     public boolean isLibrary() {
@@ -201,7 +203,7 @@ public class JClass implements IAccessFlags, ISaltable<ClassSalt>, IHierarchical
             context.hierarchy().build(this);
 
         for(var parent : parents) {
-            method = parent.findMethod(name, desc, e -> e.isVirtual() && !e.isPrivate() && !e.name().startsWith("<")).orElse(null);
+            method = parent.findMethod(name, desc, e -> !e.isPrivate() && !e.name().startsWith("<")).orElse(null);
             if(method == null) continue;
             return method;
         }
@@ -218,7 +220,7 @@ public class JClass implements IAccessFlags, ISaltable<ClassSalt>, IHierarchical
             context.hierarchy().build(this);
 
         for(var parent : parents) {
-            field = parent.findField(name, desc, e -> e.isVirtual() && !e.isPrivate()).orElse(null);
+            field = parent.findField(name, desc, e -> !e.isPrivate()).orElse(null);
             if(field == null) continue;
 
             return field;
@@ -228,11 +230,11 @@ public class JClass implements IAccessFlags, ISaltable<ClassSalt>, IHierarchical
     }
 
     public Optional<JMethod> findMethod(String name, String desc) {
-        return findMethod(name, desc, _ -> true);
+        return findMethod(name, desc, ignored -> true);
     }
 
     public Optional<JField> findField(String name, String desc) {
-        return findField(name, desc, _ -> true);
+        return findField(name, desc, ignored -> true);
     }
 
     public Optional<JMethod> findMethod(String name, String desc, Predicate<JMethod> predicate) {

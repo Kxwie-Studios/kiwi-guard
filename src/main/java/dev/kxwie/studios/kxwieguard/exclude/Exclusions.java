@@ -11,9 +11,9 @@ import java.util.Set;
 public enum Exclusions {
     GLOBAL("global", true, false, false),
 
-    RENAME_CLASS("renameClass", true, true, true),
-    RENAME_FIELD("renameField", true, true, false),
-    RENAME_METHOD("renameMethod", true, false, true),
+    RENAME_CLASS("renameClass", true, true, true, "renameClasses"),
+    RENAME_FIELD("renameField", true, true, false, "renameFields"),
+    RENAME_METHOD("renameMethod", true, false, true, "renameMethods"),
 
     LOCAL_NAMES("localNames", true, false, true),
     LINE_NUMBERS("lineNumbers", true, false, true),
@@ -26,22 +26,25 @@ public enum Exclusions {
     REFERENCE_OBFUSCATE("referenceObfuscate", true, false, true),
     FIX_CONSTANTS("fixConstants", true, true, false),
     INTEGER_ENCRYPTION("integerEncrypt", true, false, true),
-    STRING_ENCRYPTION("stringEncrypt", true, false, true),
+    STRING_ENCRYPTION("stringEncrypt", true, false, true, "encryptStrings"),
 
     FLOW_FLATTEN("controlFlowFlatten", true, false, true),
     FLOW_SHUFFLE("controlFlowShuffle", true, false, true),
     BOGUS_JUMP("bogusJumps", true, false, true),
-    EXCEPTION_FLOW("exceptionFlow", true, false, true)
+    EXCEPTION_FLOW("exceptionFlow", true, false, true),
+    CLEAN_DEAD_CODE("cleanDeadCode", true, false, true)
 
     ;
 
     private final boolean excludesClass, excludesField, excludesMethod;
     private final String key;
+    private final String[] aliases;
 
     private final Set<Exclusion> classExclusions, fieldExclusions, methodExclusions;
 
-    Exclusions(String key, boolean excludesClass, boolean excludesField, boolean excludesMethod) {
+    Exclusions(String key, boolean excludesClass, boolean excludesField, boolean excludesMethod, String... aliases) {
         this.key = key;
+        this.aliases = aliases;
 
         this.excludesClass = excludesClass;
         this.excludesField = excludesField;
@@ -53,22 +56,58 @@ public enum Exclusions {
     }
 
     public static Exclusions fromKey(String key) {
-        return Arrays.stream(values()).filter(e -> e.key().equals(key)).findFirst().orElse(null);
+        for (var e : values()) {
+            if (e.key.equals(key))
+                return e;
+            for (var alias : e.aliases) {
+                if (alias.equals(key))
+                    return e;
+            }
+        }
+        return null;
+    }
+
+    private static boolean evaluate(Set<Exclusion> rules, String target) {
+        if (rules.isEmpty())
+            return false;
+
+        boolean hasExclusions = false;
+        boolean hasInclusions = false;
+        boolean matchedExclusion = false;
+        boolean matchedInclusion = false;
+
+        for (var rule : rules) {
+            if (rule.isInclusion()) {
+                hasInclusions = true;
+                if (rule.matchesPattern(target))
+                    matchedInclusion = true;
+            } else {
+                hasExclusions = true;
+                if (rule.matchesPattern(target))
+                    matchedExclusion = true;
+            }
+        }
+
+        if (hasExclusions) {
+            return matchedExclusion && !matchedInclusion;
+        }
+        // Only inclusion rules (!pattern): whitelist mode — exclude everything not matching an inclusion.
+        return hasInclusions && !matchedInclusion;
     }
 
     public boolean excluded(JClass clazz) {
-        var match = classExclusions.stream().anyMatch(e -> e.matchesClass(clazz));
+        var match = evaluate(classExclusions, clazz.originalName());
 
         if(this == GLOBAL) return match;
         else return match || GLOBAL.excluded(clazz);
     }
 
     public boolean excluded(JField field) {
-        return fieldExclusions.stream().anyMatch(e -> e.matchesField(field));
+        return excluded(field.owner(), field);
     }
 
     public boolean excluded(JClass clazz, JField field) {
-        return fieldExclusions.stream().anyMatch(e -> e.matchesField(clazz, field));
+        return evaluate(fieldExclusions, clazz.originalName() + "." + field.simpleOriginalName());
     }
 
     public boolean excluded(JMethod method) {
@@ -76,7 +115,19 @@ public enum Exclusions {
     }
 
     public boolean excluded(JClass clazz, JMethod method) {
-        return methodExclusions.stream().anyMatch(e -> e.matchesMethod(clazz, method));
+        return evaluate(methodExclusions, clazz.originalName() + "." + method.simpleOriginalName());
+    }
+
+    public void clear() {
+        classExclusions.clear();
+        fieldExclusions.clear();
+        methodExclusions.clear();
+    }
+
+    public static void clearAll() {
+        for (var e : values()) {
+            e.clear();
+        }
     }
 
     public String key() {

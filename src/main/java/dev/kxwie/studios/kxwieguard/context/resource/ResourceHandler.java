@@ -5,7 +5,8 @@ import dev.kxwie.studios.kxwieguard.context.resource.handled.FabricModJsonHandle
 import dev.kxwie.studios.kxwieguard.context.resource.handled.ManifestHandler;
 
 import java.io.IOException;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Supplier;
 import java.util.jar.JarOutputStream;
@@ -13,11 +14,12 @@ import java.util.zip.ZipEntry;
 
 
 public class ResourceHandler {
+    private static final String MANIFEST_PATH = "META-INF/MANIFEST.MF";
     private final Context context;
-    private final Map<String, byte[]> resources = new HashMap<>();
+    private final Map<String, byte[]> resources = new LinkedHashMap<>();
 
     private final Map<String, Supplier<HandledResource>> handledResources = Map.of(
-            "MANIFEST.MF", ManifestHandler::new,
+            MANIFEST_PATH, ManifestHandler::new,
             "fabric.mod.json", FabricModJsonHandler::new
     );
 
@@ -25,28 +27,44 @@ public class ResourceHandler {
         this.context = context;
     }
 
-    public void handle(JarOutputStream jos) throws IOException {
-        for(var resource : resources.entrySet()) {
+    public void handleManifestFirst(JarOutputStream jos) throws IOException {
+        var bytes = resources.get(MANIFEST_PATH);
+        if (bytes != null) {
+            handledResources.get(MANIFEST_PATH).get().handle(context, jos, MANIFEST_PATH, bytes);
+        }
+    }
+
+    public void handleRemaining(JarOutputStream jos) throws IOException {
+        for (var resource : resources.entrySet()) {
             var name = resource.getKey();
-            var bytes = resource.getValue();
-
-            var handled = false;
-            for(var k : handledResources.keySet()) {
-                if(name.endsWith(k)) {
-                    handledResources.get(k).get().handle(context, jos, name, bytes);
-
-                    handled = true;
-                    break;
-                }
-            }
-
-            if(handled)
+            if (MANIFEST_PATH.equals(name) || isSignatureFile(name))
                 continue;
 
-            jos.putNextEntry(new ZipEntry(name));
-            jos.write(bytes);
-            jos.closeEntry();
+            writeResource(jos, name, resource.getValue());
         }
+    }
+
+    public void handle(JarOutputStream jos) throws IOException {
+        handleManifestFirst(jos);
+        handleRemaining(jos);
+    }
+
+    private void writeResource(JarOutputStream jos, String name, byte[] bytes) throws IOException {
+        var supplier = handledResources.get(name);
+        if (supplier != null) {
+            supplier.get().handle(context, jos, name, bytes);
+            return;
+        }
+
+        jos.putNextEntry(new ZipEntry(name));
+        jos.write(bytes);
+        jos.closeEntry();
+    }
+
+    private static boolean isSignatureFile(String name) {
+        var upper = name.toUpperCase(Locale.ROOT);
+        return upper.startsWith("META-INF/")
+                && (upper.endsWith(".SF") || upper.endsWith(".RSA") || upper.endsWith(".DSA") || upper.endsWith(".EC"));
     }
 
     public void add(String name, byte[] bytes) {

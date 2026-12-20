@@ -74,7 +74,7 @@ public interface IAccessFlags {
     }
 
     default boolean isRecord() {
-        return isAccess(Opcodes.ACC_STRICT);
+        return isAccess(Opcodes.ACC_RECORD);
     }
 
     default boolean isSynthetic() {

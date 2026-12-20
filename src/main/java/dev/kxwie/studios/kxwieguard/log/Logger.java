@@ -12,7 +12,8 @@ public class Logger {
     };
 
     private static void log(LogLevel level, String msg, Object... args) {
-        System.out.printf(String.format("%s%s %s %s%s%n", level.color(), timeString.get(), level.tag(), msg, ConsoleColors.RESET), args);
+        var formatted = (args == null || args.length == 0) ? String.valueOf(msg) : String.format(msg, args);
+        System.out.printf("%s%s %s %s%s%n", level.color(), timeString.get(), level.tag(), formatted, ConsoleColors.RESET);
     }
 
     public static void success(String msg, Object... args) {

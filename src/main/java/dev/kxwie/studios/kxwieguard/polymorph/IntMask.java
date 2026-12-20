@@ -6,7 +6,7 @@ import java.security.SecureRandom;
 
 @SuppressWarnings("unchecked")
 public abstract class IntMask<T extends IntMask<T>> {
-    private static final SecureRandom random = new SecureRandom();
+    protected static final SecureRandom random = new SecureRandom();
     protected int value;
 
     public abstract int apply(int num);

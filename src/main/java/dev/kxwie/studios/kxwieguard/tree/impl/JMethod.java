@@ -93,12 +93,34 @@ public class JMethod implements IAccessFlags, ISaltable<MethodSalt>, IHierarchic
             }
         }
 
+        shiftLocalVarAnnotations(core.visibleLocalVariableAnnotations, spot, type.getSize());
+        shiftLocalVarAnnotations(core.invisibleLocalVariableAnnotations, spot, type.getSize());
+
+        if (salt != null && salt.local() >= spot) {
+            salt.updateVar(salt.local() + type.getSize());
+        }
+
         if(signature() != null) {
             core.signature = signature().replace(")", type.getDescriptor() + ")");
         }
         core.desc = desc().replace(")", type.getDescriptor() + ")");
         core.maxLocals += type.getSize();
         return spot;
+    }
+
+    private static void shiftLocalVarAnnotations(List<LocalVariableAnnotationNode> annotations, int spot, int delta) {
+        if (annotations == null)
+            return;
+        for (var ann : annotations) {
+            if (ann.index == null)
+                continue;
+            for (int i = 0; i < ann.index.size(); i++) {
+                int idx = ann.index.get(i);
+                if (idx >= spot) {
+                    ann.index.set(i, idx + delta);
+                }
+            }
+        }
     }
 
     public Type returnType() {
@@ -159,8 +181,10 @@ public class JMethod implements IAccessFlags, ISaltable<MethodSalt>, IHierarchic
     public boolean canSalt(Frame<SimpleValue> frame) {
         if(frame == null) return false;
         if(!hasSalt()) return false;
+        int local = salt.local();
+        if(local < 0 || local >= frame.getLocals()) return false;
 
-        return !frame.getLocal(salt.local()).isUninitialized();
+        return !frame.getLocal(local).isUninitialized();
     }
 
     public PropertyContainer properties() {

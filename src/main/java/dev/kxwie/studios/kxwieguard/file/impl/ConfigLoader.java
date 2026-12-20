@@ -22,50 +22,62 @@ public class ConfigLoader implements Loader {
     public void load() {
         var file = Context.getFromWorkspace(configPath);
         if(!file.exists()) {
-            Logger.warn("No config file found. Running with no obfuscation.");
-            throw new RuntimeException();
+            Logger.error("Config file not found: %s", file.getPath());
+            throw new IllegalArgumentException("Config file not found: " + file.getPath());
         }
         Logger.info("Loading config (%s)...", configPath);
 
-        
         var configObject = new Gson().fromJson(Context.readWorkspaceString(configPath), JsonObject.class);
-        context.in(configObject.get("in").getAsString())
-                .out(configObject.get("out").getAsString())
-                .libs(configObject.get("libs").getAsString())
-                .setDictionary(configObject.get("dictionary").getAsString())
-                .setWatermark(configObject.get("watermark").getAsString());
+        if (configObject == null) {
+            throw new IllegalArgumentException("Config file is empty or invalid JSON: " + configPath);
+        }
 
-        if(configObject.has("aggressiveOverload"))
+        if (!configObject.has("in") || !configObject.has("out")) {
+            throw new IllegalArgumentException("Config must specify both 'in' and 'out' JAR paths");
+        }
+
+        context.in(configObject.get("in").getAsString())
+                .out(configObject.get("out").getAsString());
+
+        if (configObject.has("libs") && !configObject.get("libs").isJsonNull())
+            context.libs(configObject.get("libs").getAsString());
+
+        if (configObject.has("dictionary") && !configObject.get("dictionary").isJsonNull())
+            context.setDictionary(configObject.get("dictionary").getAsString());
+
+        if (configObject.has("watermark") && !configObject.get("watermark").isJsonNull())
+            context.setWatermark(configObject.get("watermark").getAsString());
+
+        if (configObject.has("aggressiveOverload") && !configObject.get("aggressiveOverload").isJsonNull())
             context.setAggressiveOverload(configObject.get("aggressiveOverload").getAsBoolean());
 
-        if(configObject.get("computeFrames").getAsBoolean())
+        if (!configObject.has("computeFrames") || configObject.get("computeFrames").getAsBoolean())
             context.computeFrames();
 
-        
+        if (!configObject.has("transformers") || !configObject.get("transformers").isJsonObject())
+            return;
+
         var transformers = configObject.get("transformers").getAsJsonObject();
-        for(var transformer : TransformerOrder.transformers()) {
+        for(var transformer : TransformerOrder.createTransformers()) {
             var e = transformers.get(transformer.key());
-            if(e == null)
+            if(e == null || !e.isJsonObject())
                 continue;
 
             var obj = e.getAsJsonObject();
-            if(obj == null)
-                continue;
-
-            var enabled = obj.get("enabled").getAsBoolean();
+            var enabledElem = obj.get("enabled");
+            var enabled = enabledElem != null && !enabledElem.isJsonNull() && enabledElem.getAsBoolean();
             if(enabled)
                 context.transformers().add(transformer);
 
-            
             for(var setting : transformer.settings()) {
                 var settingObj = obj.get(setting.key());
-                if(settingObj == null)
+                if(settingObj == null || settingObj.isJsonNull())
                     continue;
 
                 switch (setting.value()) {
-                    case Boolean _ -> ((Setting<Boolean>) setting).setValue(settingObj.getAsBoolean());
-                    case String _ -> ((Setting<String>) setting).setValue(settingObj.getAsString());
-                    case Integer _ -> ((Setting<Integer>) setting).setValue(settingObj.getAsInt());
+                    case Boolean ignored -> ((Setting<Boolean>) setting).setValue(settingObj.getAsBoolean());
+                    case String ignored -> ((Setting<String>) setting).setValue(settingObj.getAsString());
+                    case Integer ignored -> ((Setting<Integer>) setting).setValue(settingObj.getAsInt());
                     default -> {}
                 }
             }

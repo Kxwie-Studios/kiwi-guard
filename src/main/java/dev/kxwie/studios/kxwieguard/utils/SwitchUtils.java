@@ -39,10 +39,13 @@ public class SwitchUtils {
     }
 
     public static LookupSwitchInsnNode createLookupInvert(LabelNode dflt, Map<LabelNode, Integer> map) {
-        return sortSwitch(new LookupSwitchInsnNode(dflt,
-                map.values().stream().mapToInt(e -> e).toArray(),
-                map.keySet().toArray(new LabelNode[0])
-        ));
+        var inverted = new HashMap<Integer, LabelNode>(map.size());
+        for (var entry : map.entrySet()) {
+            if (inverted.putIfAbsent(entry.getValue(), entry.getKey()) != null) {
+                throw new IllegalArgumentException("Duplicate lookupswitch key: " + entry.getValue());
+            }
+        }
+        return createLookup(dflt, inverted);
     }
 
     public static Map<Integer, LabelNode> tableToMap(TableSwitchInsnNode table) {

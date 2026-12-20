@@ -12,6 +12,7 @@ import dev.kxwie.studios.kxwieguard.context.order.ClassInitOrderHandler;
 import dev.kxwie.studios.kxwieguard.context.resource.ResourceHandler;
 import dev.kxwie.studios.kxwieguard.exclude.Exclusions;
 import dev.kxwie.studios.kxwieguard.log.Logger;
+import dev.kxwie.studios.kxwieguard.naming.Mappings;
 import dev.kxwie.studios.kxwieguard.naming.dictionary.AggressiveDictionary;
 import dev.kxwie.studios.kxwieguard.naming.dictionary.IDictionary;
 import dev.kxwie.studios.kxwieguard.naming.dictionary.SimpleDictionary;
@@ -102,27 +103,44 @@ public class Context {
         return this;
     }
 
+    private static volatile File workspaceDir = new File("workspace");
+
+    public static void setWorkspaceDir(File dir) {
+        workspaceDir = dir != null ? dir : new File("workspace");
+    }
+
+    public static File workspaceDir() {
+        return workspaceDir;
+    }
+
+    public static void resetGlobalState() {
+        Mappings.clearAll();
+        Exclusions.clearAll();
+    }
+
     private void readJar() {
+        if (input == null || input.isBlank())
+            throw new IllegalArgumentException("Input file path must not be null or blank");
+
         var file = new File(input);
         if(!file.exists())
             throw new IllegalArgumentException("Input file `" + input + "` does not exist");
 
-        
         try (var zip = new ZipFile(file)) {
             for(var entry : zip.stream().toList()) {
                 if(entry.isDirectory())
                     continue;
 
                 var name = entry.getName();
-                var is = zip.getInputStream(entry);
-                var bytes = is.readAllBytes();
+                byte[] bytes;
+                try (var is = zip.getInputStream(entry)) {
+                    bytes = is.readAllBytes();
+                }
 
-                
                 if(name.endsWith(".class")) {
                     var clazz = new JClass(ClassUtils.readClass(bytes));
                     version = Math.max(clazz.version(), version);
 
-                    
                     if(Exclusions.GLOBAL.excluded(clazz)) {
                         clazz.setLibrary();
                         addExcluded(clazz);
@@ -133,16 +151,17 @@ public class Context {
                     continue;
                 }
 
-                
                 if(name.endsWith(".jar")) {
                     libraryLoader.parseJar(bytes);
+                    resourceHandler.add(name, bytes);
                     continue;
                 }
 
-                
                 resourceHandler.add(name, bytes);
             }
-        } catch (IOException _) {}
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to read input JAR `" + input + "`: " + e.getMessage(), e);
+        }
     }
 
     public Context transform(Transformer... transformers) {
@@ -172,8 +191,18 @@ public class Context {
     public Context exportJar() {
         Logger.info("Exporting JAR...");
 
+        if (output == null || output.isBlank())
+            throw new IllegalArgumentException("Output file path must not be null or blank");
+
         var outputFile = new File(output);
+        if (outputFile.getParentFile() != null && !outputFile.getParentFile().exists()) {
+            outputFile.getParentFile().mkdirs();
+        }
+
+        int failedClasses = 0;
         try (var jos = new JarOutputStream(new FileOutputStream(outputFile))) {
+            resourceHandler().handleManifestFirst(jos);
+
             var classes = new ArrayList<>(jarClasses());
             classes.addAll(artificials().values());
 
@@ -182,8 +211,10 @@ public class Context {
                 try {
                     clazz.core().accept(writer);
                 } catch (Exception e) {
-                    Logger.error("Error writing class %s", clazz.name());
+                    failedClasses++;
+                    Logger.error("Error writing class %s: %s", clazz.name(), e.getMessage());
                     e.printStackTrace();
+                    continue;
                 }
 
                 jos.putNextEntry(new ZipEntry(clazz.name() + ".class"));
@@ -191,12 +222,17 @@ public class Context {
                 jos.closeEntry();
             }
 
-            resourceHandler().handle(jos);
+            resourceHandler().handleRemaining(jos);
         } catch (IOException e) {
-            Logger.error("Error writing output JAR: %s", e);
+            Logger.error("Error writing output JAR: %s", e.getMessage());
+            throw new IllegalStateException("Failed to export output JAR `" + output + "`", e);
         }
 
-        Logger.success("Exported JAR successfully!");
+        if (failedClasses > 0) {
+            Logger.warn("Exported JAR with %s failed class(es)!", failedClasses);
+        } else {
+            Logger.success("Exported JAR successfully!");
+        }
         Logger.success("%s (%skb) -> %s (%skb)",
                 input, Utils.bytesToKB(new File(input).length()),
                 output, Utils.bytesToKB(outputFile.length())
@@ -255,7 +291,7 @@ public class Context {
     public static String readWorkspaceString(String item) {
         try {
             return Files.readString(getFromWorkspace(item).toPath());
-        } catch (IOException _) {
+        } catch (IOException ignored) {
             var e = new MissingWorkspaceItemException(item);
             Logger.error(e.getMessage());
             throw e;
@@ -263,7 +299,7 @@ public class Context {
     }
 
     public static File getFromWorkspace(String item) {
-        return new File("workspace/" + item);
+        return new File(workspaceDir, item);
     }
 
     public String in() {

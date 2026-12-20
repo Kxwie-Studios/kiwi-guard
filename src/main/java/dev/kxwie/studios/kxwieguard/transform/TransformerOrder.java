@@ -21,35 +21,42 @@ import dev.kxwie.studios.kxwieguard.transform.impl.strip.LocalVariableNameTransf
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.Supplier;
 
 
 public final class TransformerOrder {
-    
-    private static final List<Transformer> transformers = List.of(
-            new TrimTransformer(),
 
-            new FieldRenameTransformer(),
-            new MethodRenameTransformer(),
-            new ClassRenameTransformer(),
+    private static final List<Supplier<Transformer>> factories = List.of(
+            TrimTransformer::new,
 
-            new LocalVariableNameTransformer(),
-            new LineNumberTransformer(),
-            new MethodSaltTransformer(),
-            new ClassSaltTransformer(),
+            FieldRenameTransformer::new,
+            MethodRenameTransformer::new,
+            ClassRenameTransformer::new,
 
-            new MethodParameterObfuscationTransformer(),
+            LocalVariableNameTransformer::new,
+            LineNumberTransformer::new,
+            MethodSaltTransformer::new,
+            ClassSaltTransformer::new,
 
-            new ConstantsFixTransformer(),
-            new IntegerEncryptTransformer(),
-            new StringEncryptTransformer(),
+            MethodParameterObfuscationTransformer::new,
 
-            new ControlFlowFlatteningTransformer(),
-            new ControlFlowShufflingTransformer(),
-            new BogusJumpTransformer(),
-            new ExceptionFlowTransformer(),
-            new DeadCodeCleanTransformer(),
-            new ReferenceObfuscationTransformer()
+            ConstantsFixTransformer::new,
+            IntegerEncryptTransformer::new,
+            StringEncryptTransformer::new,
+
+            ControlFlowFlatteningTransformer::new,
+            ControlFlowShufflingTransformer::new,
+            BogusJumpTransformer::new,
+            ExceptionFlowTransformer::new,
+            DeadCodeCleanTransformer::new,
+            ReferenceObfuscationTransformer::new
     );
+
+    private static final List<Transformer> transformers = createTransformers();
+
+    public static List<Transformer> createTransformers() {
+        return factories.stream().map(Supplier::get).toList();
+    }
 
     @SuppressWarnings("unchecked")
     public <T> T get(Class<Transformer> clazz) {
@@ -58,9 +65,10 @@ public final class TransformerOrder {
                 .findFirst().orElse(null);
     }
 
-    public List<Transformer> sorted(List<Transformer> transformers) {
-        transformers.sort(Comparator.comparingInt(TransformerOrder.transformers::indexOf));
-        return transformers;
+    public List<Transformer> sorted(List<Transformer> list) {
+        var orderKeys = transformers.stream().map(Transformer::key).toList();
+        list.sort(Comparator.comparingInt(t -> orderKeys.indexOf(t.key())));
+        return list;
     }
 
     public static List<Transformer> transformers() {

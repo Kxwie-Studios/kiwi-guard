@@ -21,7 +21,7 @@ public class MappingExport implements Writer {
     @Override
     public void write() throws IOException {
         var file = Context.getFromWorkspace("mappings/latest.txt");
-        if(!file.getParentFile().exists() && !file.getParentFile().mkdir()) {
+        if(file.getParentFile() != null && !file.getParentFile().exists() && !file.getParentFile().mkdirs()) {
             Logger.error("Couldn't create mappings folder");
             return;
         }

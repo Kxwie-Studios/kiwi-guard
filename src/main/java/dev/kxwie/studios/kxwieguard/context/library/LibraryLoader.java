@@ -27,6 +27,7 @@ public class LibraryLoader {
 
     public LibraryLoader(Context context, String javaPath) {
         this.context = context;
+        this.javaPath = javaPath;
     }
 
     public void setJavaPath(String path) {
@@ -34,11 +35,14 @@ public class LibraryLoader {
     }
 
     public void loadLibraries(String path) {
-        if(javaPath == null) {
+        if(javaPath == null || javaPath.isBlank()) {
             loadJavaClasspath();
         } else {
             loadCustomJavaClasspath();
         }
+
+        if (path == null || path.isBlank())
+            return;
 
         var depDir = new File(path);
         if (!depDir.isDirectory())
@@ -52,14 +56,14 @@ public class LibraryLoader {
 
     private void loadCustomJavaClasspath() {
         var javaHome = Path.of(javaPath);
-        if(!Files.exists(javaHome)) { 
+        if(!Files.exists(javaHome)) {
             Logger.warn("Couldn't find Java home (%s), falling back to runtime classpath", javaHome);
             loadJavaClasspath();
             return;
         }
 
         var jmods = javaHome.resolve("jmods");
-        if(Files.isDirectory(jmods)) { 
+        if(Files.isDirectory(jmods)) {
             Logger.info("Found Java 9+ classpath (%s), loading...", javaHome);
 
             var count = new AtomicInteger(0);
@@ -69,19 +73,20 @@ public class LibraryLoader {
                             parseJar(e.toFile());
                             count.getAndIncrement();
                         });
-            } catch (IOException _) {}
+            } catch (IOException e) {
+                Logger.warn("Failed to list jmods in %s: %s", jmods, e.getMessage());
+            }
 
             Logger.info("Loaded %s `.jmod` files from classpath", count.get());
             return;
         }
 
-        
         var rtJar = javaHome.resolve("jre").resolve("lib").resolve("rt.jar");
         if (!Files.exists(rtJar))
             rtJar = javaHome.resolve("lib").resolve("rt.jar");
 
-        Logger.info("Found Java 8 `rt.jar` (%s), loading...", rtJar);
         if (Files.exists(rtJar)) {
+            Logger.info("Found Java 8 `rt.jar` (%s), loading...", rtJar);
             parseJar(rtJar.toFile());
         } else {
             Logger.warn("Couldn't find Java 8 `rt.jar` (%s), falling back to runtime classpath", rtJar);
@@ -93,23 +98,28 @@ public class LibraryLoader {
         Logger.info("Loading runtime java classpath...");
         try {
             var fs = getJRTFS();
-            var stream = Files.walk(fs.getPath("/modules"));
-
-            stream.filter(path -> path.toString().endsWith(".class")).forEach(path -> {
-                try (var in = Files.newInputStream(path)) {
-                    var node = new JClass(ClassUtils.readAsDependency(in));
-                    node.setLibrary();
-                    context.addLibrary(node);
-                } catch (IOException _) {}
-            });
-        } catch (IOException _) {}
+            try (var stream = Files.walk(fs.getPath("/modules"))) {
+                stream.filter(path -> path.toString().endsWith(".class")).forEach(path -> {
+                    try (var in = Files.newInputStream(path)) {
+                        var node = new JClass(ClassUtils.readAsDependency(in));
+                        node.setLibrary();
+                        context.addLibrary(node);
+                    } catch (IOException ignored) {
+                    }
+                });
+            }
+        } catch (IOException e) {
+            Logger.warn("Failed to load runtime java classpath: %s", e.getMessage());
+        }
     }
 
     public void parseJar(File path) {
         try (var zip = new ZipFile(path)) {
             for (var entry : Collections.list(zip.entries()))
                 handleEntry(zip, entry);
-        } catch (IOException _) {}
+        } catch (IOException e) {
+            Logger.warn("Failed to parse library archive %s: %s", path, e.getMessage());
+        }
     }
 
     private void handleEntry(ZipFile zip, ZipEntry entry) {
@@ -124,7 +134,8 @@ public class LibraryLoader {
                 case String s when s.endsWith(".jar") -> parseJar(in.readAllBytes());
                 default -> {}
             }
-        } catch (IOException _) {}
+        } catch (IOException ignored) {
+        }
     }
 
     public void parseJar(byte[] jarBytes) {
@@ -134,11 +145,20 @@ public class LibraryLoader {
                 handleEntry(zis, entry);
                 zis.closeEntry();
             }
-        } catch (IOException _) {}
+        } catch (IOException e) {
+            Logger.warn("Failed to parse embedded library jar: %s", e.getMessage());
+        }
     }
 
     private void handleEntry(ZipInputStream zis, ZipEntry entry) {
         var name = entry.getName();
+        if (name.endsWith(".jar")) {
+            try {
+                parseJar(zis.readAllBytes());
+            } catch (IOException ignored) {
+            }
+            return;
+        }
         if (!name.endsWith(".class"))
             return;
 
@@ -146,7 +166,8 @@ public class LibraryLoader {
             var clazz = new JClass(ClassUtils.readAsDependency(zis));
             clazz.setLibrary();
             context.addLibrary(clazz);
-        } catch (IOException _) {}
+        } catch (IOException ignored) {
+        }
     }
 
     private FileSystem getJRTFS() throws IOException {
@@ -165,7 +186,11 @@ public class LibraryLoader {
     }
 
     private static void listFiles(File dir, List<File> checked) {
-        for(var f : Objects.requireNonNull(dir.listFiles())) {
+        var files = dir.listFiles();
+        if (files == null)
+            return;
+
+        for(var f : files) {
             if(f.isDirectory()) {
                 listFiles(f, checked);
                 continue;

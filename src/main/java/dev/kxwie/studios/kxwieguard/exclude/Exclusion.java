@@ -4,6 +4,8 @@ import dev.kxwie.studios.kxwieguard.tree.impl.JClass;
 import dev.kxwie.studios.kxwieguard.tree.impl.JField;
 import dev.kxwie.studios.kxwieguard.tree.impl.JMethod;
 
+import java.util.Objects;
+
 public class Exclusion {
     private final StringFilter filter;
     private final boolean inclusion;
@@ -17,6 +19,14 @@ public class Exclusion {
         }
 
         this.filter = new StringFilter(pattern);
+    }
+
+    public boolean isInclusion() {
+        return inclusion;
+    }
+
+    public boolean matchesPattern(String target) {
+        return filter.test(target);
     }
 
     public boolean matchesClass(JClass clazz) {
@@ -44,7 +54,7 @@ public class Exclusion {
 
     @Override
     public int hashCode() {
-        return filter.string().hashCode();
+        return Objects.hash(inclusion, filter.string());
     }
 
     @Override
@@ -52,7 +62,7 @@ public class Exclusion {
         if(!(obj instanceof Exclusion e))
             return false;
 
-        return e.filter.string().equals(filter.string());
+        return e.inclusion == inclusion && e.filter.string().equals(filter.string());
     }
 
     @Override

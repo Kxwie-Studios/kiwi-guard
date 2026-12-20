@@ -12,6 +12,13 @@ import java.util.jar.Manifest;
 import java.util.zip.ZipEntry;
 
 public class ManifestHandler implements HandledResource {
+    private static final String[] CLASS_ATTRIBUTES = {
+            "Main-Class",
+            "Premain-Class",
+            "Agent-Class",
+            "Launcher-Agent-Class"
+    };
+
     @Override
     public void handle(Context context, JarOutputStream jos, String name, byte[] bytes) throws IOException {
         try {
@@ -19,11 +26,13 @@ public class ManifestHandler implements HandledResource {
             var manifest = new Manifest(is);
 
             var attributes = manifest.getMainAttributes();
-            var main = attributes.getValue("Main-Class");
-            if(main != null){
-                var newName = Mappings.CLASS.retrieve(main.replace('.', '/')).value()
-                        .replace('/', '.');
-                attributes.put(new Attributes.Name("Main-Class"), newName);
+            for (var attrName : CLASS_ATTRIBUTES) {
+                var value = attributes.getValue(attrName);
+                if (value != null && !value.isBlank()) {
+                    var newName = Mappings.CLASS.retrieve(value.trim().replace('.', '/')).value()
+                            .replace('/', '.');
+                    attributes.put(new Attributes.Name(attrName), newName);
+                }
             }
             jos.putNextEntry(new ZipEntry(name));
             manifest.write(jos);

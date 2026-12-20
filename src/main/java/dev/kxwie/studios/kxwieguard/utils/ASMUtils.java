@@ -36,15 +36,21 @@ public class ASMUtils implements Opcodes {
     }
 
     public static AbstractInsnNode pushDouble(double d) {
-        if(d == 0 || d == 1)
-            return new InsnNode((int) (DCONST_0 + d));
+        if(Double.doubleToRawLongBits(d) == 0L)
+            return new InsnNode(DCONST_0);
+        if(d == 1.0)
+            return new InsnNode(DCONST_1);
 
         return new LdcInsnNode(d);
     }
 
     public static AbstractInsnNode pushFloat(float f) {
-        if(f == 0 || f == 1 || f == 2)
-            return new InsnNode((int) (FCONST_0 + f));
+        if(Float.floatToRawIntBits(f) == 0)
+            return new InsnNode(FCONST_0);
+        if(f == 1.0f)
+            return new InsnNode(FCONST_1);
+        if(f == 2.0f)
+            return new InsnNode(FCONST_2);
 
         return new LdcInsnNode(f);
     }
@@ -89,38 +95,40 @@ public class ASMUtils implements Opcodes {
             if(!indy.bsm.getOwner().equals("java/lang/invoke/StringConcatFactory"))
                 continue;
 
-            if(!indy.bsm.getName().equals("makeConcatWithConstants"))
+            var bsmName = indy.bsm.getName();
+            boolean isMakeConcat = bsmName.equals("makeConcat");
+            boolean isMakeConcatWithConstants = bsmName.equals("makeConcatWithConstants");
+            if (!isMakeConcat && !isMakeConcatWithConstants)
                 continue;
 
-            var pattern = (String) indy.bsmArgs[0];
-
             var stackArgs = Type.getArgumentTypes(indy.desc);
-            var bsmArgs = Arrays.copyOfRange(indy.bsmArgs, 1, indy.bsmArgs.length);
-
-            int stackArgsCount = 0;
-            for(var c : pattern.toCharArray()) {
-                if(c == STACK_ARG_CONSTANT)
-                    stackArgsCount++;
+            String pattern;
+            Object[] bsmArgs;
+            if (isMakeConcat) {
+                pattern = String.valueOf(STACK_ARG_CONSTANT).repeat(stackArgs.length);
+                bsmArgs = new Object[0];
+            } else {
+                if (indy.bsmArgs == null || indy.bsmArgs.length == 0 || !(indy.bsmArgs[0] instanceof String p))
+                    continue;
+                pattern = p;
+                bsmArgs = Arrays.copyOfRange(indy.bsmArgs, 1, indy.bsmArgs.length);
             }
 
+            int stackArgsCount = 0;
             int bsmArgsCount = 0;
             for (char c : pattern.toCharArray()) {
-                if (c == BSM_ARG_CONSTANT)
+                if (c == STACK_ARG_CONSTANT)
+                    stackArgsCount++;
+                else if (c == BSM_ARG_CONSTANT)
                     bsmArgsCount++;
             }
 
-            if(stackArgsCount != stackArgs.length)
+            if(stackArgsCount != stackArgs.length || bsmArgsCount != bsmArgs.length)
                 continue;
 
-            if(bsmArgsCount != bsmArgs.length)
-                continue;
-
-            var v = method.allocVar(stackArgs[0]);
-            var indices = new int[stackArgsCount];
-
+            var indices = new int[stackArgs.length];
             for(int i = 0; i < stackArgs.length; i++) {
-                indices[i] = v;
-                v += stackArgs[i].getSize();
+                indices[i] = method.allocVar(stackArgs[i]);
             }
 
             for (int i = indices.length - 1; i >= 0; i--) {
@@ -136,51 +144,68 @@ public class ASMUtils implements Opcodes {
             var builder = new StringBuilder();
             list.add(new TypeInsnNode(NEW, "java/lang/StringBuilder"));
             list.add(new InsnNode(DUP));
-            list.add(new MethodInsnNode(INVOKESPECIAL, "java/lang/StringBuilder", "<init>", "()V"));
+            list.add(new MethodInsnNode(INVOKESPECIAL, "java/lang/StringBuilder", "<init>", "()V", false));
 
             for (char c : arr) {
                 if (c == STACK_ARG_CONSTANT) {
-                    if (!builder.isEmpty()) {
-                        list.add(new LdcInsnNode(builder.toString()));
-                        list.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;"));
-                        builder = new StringBuilder();
-                    }
+                    flushBuilder(list, builder);
 
-                    var stackArg = stackArgs[stackArgsIndex++];
-                    var stackIndex = indices[stackArgsIndex - 1];
+                    var stackArg = stackArgs[stackArgsIndex];
+                    var stackIndex = indices[stackArgsIndex];
+                    stackArgsIndex++;
 
-                    if (stackArg.getSort() == Type.OBJECT) {
+                    if (stackArg.getSort() == Type.OBJECT || stackArg.getSort() == Type.ARRAY) {
                         list.add(new VarInsnNode(ALOAD, stackIndex));
-                        list.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/Object;)Ljava/lang/StringBuilder;"));
-                    } else if (stackArg.getSort() == Type.ARRAY) {
-                        list.add(new VarInsnNode(ALOAD, stackIndex));
-                        list.add(new MethodInsnNode(INVOKESTATIC, "java/util/Arrays", "toString", "([Ljava/lang/Object;)Ljava/lang/String;"));
-                        list.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;"));
+                        String appendDesc = stackArg.getDescriptor().equals("Ljava/lang/String;")
+                                ? "(Ljava/lang/String;)Ljava/lang/StringBuilder;"
+                                : "(Ljava/lang/Object;)Ljava/lang/StringBuilder;";
+                        list.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", appendDesc, false));
                     } else {
                         list.add(new VarInsnNode(stackArg.getOpcode(ILOAD), stackIndex));
                         var adaptedDescriptor = stackArg.getDescriptor();
                         if (adaptedDescriptor.equals("B") || adaptedDescriptor.equals("S"))
                             adaptedDescriptor = "I";
 
-                        list.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(" + adaptedDescriptor + ")Ljava/lang/StringBuilder;"));
+                        list.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(" + adaptedDescriptor + ")Ljava/lang/StringBuilder;", false));
                     }
                 } else if (c == BSM_ARG_CONSTANT) {
-                    list.add(new LdcInsnNode(bsmArgs[bsmArgsIndex++]));
-                    list.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/Object;)Ljava/lang/StringBuilder;"));
+                    flushBuilder(list, builder);
+
+                    var cst = bsmArgs[bsmArgsIndex++];
+                    list.add(new LdcInsnNode(cst));
+                    String appendDesc;
+                    if (cst instanceof String) {
+                        appendDesc = "(Ljava/lang/String;)Ljava/lang/StringBuilder;";
+                    } else if (cst instanceof Integer) {
+                        appendDesc = "(I)Ljava/lang/StringBuilder;";
+                    } else if (cst instanceof Long) {
+                        appendDesc = "(J)Ljava/lang/StringBuilder;";
+                    } else if (cst instanceof Float) {
+                        appendDesc = "(F)Ljava/lang/StringBuilder;";
+                    } else if (cst instanceof Double) {
+                        appendDesc = "(D)Ljava/lang/StringBuilder;";
+                    } else {
+                        appendDesc = "(Ljava/lang/Object;)Ljava/lang/StringBuilder;";
+                    }
+                    list.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", appendDesc, false));
                 } else {
                     builder.append(c);
                 }
             }
 
-            if (!builder.isEmpty()) {
-                list.add(new LdcInsnNode(builder.toString()));
-                list.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;"));
-            }
-
-            list.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/StringBuilder", "toString", "()Ljava/lang/String;"));
+            flushBuilder(list, builder);
+            list.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/StringBuilder", "toString", "()Ljava/lang/String;", false));
 
             method.insns().insertBefore(indy, list);
             method.insns().remove(indy);
+        }
+    }
+
+    private static void flushBuilder(InsnList list, StringBuilder builder) {
+        if (!builder.isEmpty()) {
+            list.add(new LdcInsnNode(builder.toString()));
+            list.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false));
+            builder.setLength(0);
         }
     }
 

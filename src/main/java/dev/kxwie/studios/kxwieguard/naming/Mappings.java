@@ -31,4 +31,14 @@ public enum Mappings {
     public Map<String, Mapping> getMappings() {
         return mappings;
     }
+
+    public void clear() {
+        mappings.clear();
+    }
+
+    public static void clearAll() {
+        for (var mapping : values()) {
+            mapping.clear();
+        }
+    }
 }

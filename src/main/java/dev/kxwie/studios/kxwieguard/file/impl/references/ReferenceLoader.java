@@ -22,29 +22,30 @@ public class ReferenceLoader implements Loader {
             return;
 
         var configObject = new Gson().fromJson(Context.readWorkspaceString(path), JsonObject.class);
+        if (configObject == null)
+            return;
+
         if(configObject.has("methods")) {
             var methodObject = configObject.get("methods");
             if(!methodObject.isJsonArray()) {
-                Logger.error("Method references are supposed to be an array, not adding any references.");
-                return;
-            }
-
-            var methods = methodObject.getAsJsonArray();
-            for(var elem : methods) {
-                context.referenceManager().addMethodCandidate(elem.getAsString());
+                Logger.error("Method references are supposed to be an array, skipping method references.");
+            } else {
+                var methods = methodObject.getAsJsonArray();
+                for(var elem : methods) {
+                    context.referenceManager().addMethodCandidate(elem.getAsString());
+                }
             }
         }
 
         if(configObject.has("fields")) {
             var fieldObject = configObject.get("fields");
             if(!fieldObject.isJsonArray()) {
-                Logger.error("Field references are supposed to be an array, not adding field references.");
-                return;
-            }
-
-            var fields = fieldObject.getAsJsonArray();
-            for(var elem : fields) {
-                context.referenceManager().addFieldCandidate(elem.getAsString());
+                Logger.error("Field references are supposed to be an array, skipping field references.");
+            } else {
+                var fields = fieldObject.getAsJsonArray();
+                for(var elem : fields) {
+                    context.referenceManager().addFieldCandidate(elem.getAsString());
+                }
             }
         }
     }

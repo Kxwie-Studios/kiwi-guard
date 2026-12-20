@@ -11,6 +11,11 @@ public class NegMask extends IntMask<NegMask> {
     }
 
     @Override
+    public int applyInverse(int num) {
+        return -num;
+    }
+
+    @Override
     public InsnList insns() {
         return new InsnBuilder().ineg().result();
     }
