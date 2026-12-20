@@ -41,6 +41,10 @@ public class ConfigWriter implements Writer {
         configObject.add("computeFrames", new JsonPrimitive(context.doesComputeFrames()));
         configObject.add("watermark", new JsonPrimitive(context.watermark() != null ? context.watermark() : ""));
         configObject.add("aggressiveOverload", new JsonPrimitive(context.aggressiveOverload()));
+        configObject.add("verifyOutput", new JsonPrimitive(context.verifyOutput()));
+        if (context.hasSeed()) {
+            configObject.add("seed", new JsonPrimitive(context.seed()));
+        }
 
         var activeByKey = new HashMap<String, Transformer>();
         for (var active : context.transformers()) {

@@ -6,6 +6,7 @@
   "computeFrames": true,
   "watermark": "",
   "aggressiveOverload": true,
+  "verifyOutput": true,
   "transformers": {
     "trim": {
       "enabled": true,
@@ -27,7 +28,8 @@
     "renameClasses": {
       "enabled": true,
       "prefix": "",
-      "randomize": true
+      "randomize": true,
+      "widenAccess": true
     },
     "localNames": {
       "enabled": true
@@ -52,10 +54,17 @@
     "integerEncrypt": {
       "enabled": true
     },
+    "obfuscateNumbers": {
+      "enabled": true,
+      "longs": true,
+      "floats": true,
+      "doubles": true
+    },
     "encryptStrings": {
       "enabled": true,
       "translateConcat": true,
-      "minLength": 2
+      "minLength": 2,
+      "mode": "mixed"
     },
     "controlFlowFlatten": {
       "enabled": true,
@@ -65,7 +74,8 @@
       "enabled": true
     },
     "bogusJumps": {
-      "enabled": true
+      "enabled": true,
+      "density": 8
     },
     "exceptionFlow": {
       "enabled": true
@@ -75,6 +85,13 @@
     },
     "referenceObfuscate": {
       "enabled": true
+    },
+    "stripMetadata": {
+      "enabled": true,
+      "stripSourceFile": true,
+      "stripSignatures": false,
+      "stripInnerClasses": false,
+      "markSynthetic": true
     }
   }
 }

@@ -51,6 +51,12 @@ public class ConfigLoader implements Loader {
         if (configObject.has("aggressiveOverload") && !configObject.get("aggressiveOverload").isJsonNull())
             context.setAggressiveOverload(configObject.get("aggressiveOverload").getAsBoolean());
 
+        if (configObject.has("verifyOutput") && !configObject.get("verifyOutput").isJsonNull())
+            context.setVerifyOutput(configObject.get("verifyOutput").getAsBoolean());
+
+        if (configObject.has("seed") && !configObject.get("seed").isJsonNull())
+            context.setSeed(configObject.get("seed").getAsLong());
+
         if (!configObject.has("computeFrames") || configObject.get("computeFrames").getAsBoolean())
             context.computeFrames();
 

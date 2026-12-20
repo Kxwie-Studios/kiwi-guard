@@ -29,6 +29,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.security.SecureRandom;
 import java.util.*;
 import java.util.jar.JarOutputStream;
 import java.util.zip.ZipEntry;
@@ -40,7 +41,8 @@ public class Context {
     private final Map<String, JClass> classes, artificials, libraries, excluded;
     private int writerFlags;
     private int version;
-    private boolean computeFrames, aggressiveOverload;
+    private boolean computeFrames, aggressiveOverload, verifyOutput;
+    private Long seed;
     private String dictionaryString;
     private String watermark;
 
@@ -166,6 +168,7 @@ public class Context {
 
     public Context transform(Transformer... transformers) {
         this.transformers.addAll(Arrays.asList(transformers));
+        long startNanos = System.nanoTime();
 
         for(var transformer : transformers) {
             Logger.info("Running '%s'", transformer.name());
@@ -174,16 +177,21 @@ public class Context {
             Logger.info("");
         }
 
+        long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+        Logger.info("Finished %s transformer(s) in %sms", transformers.length, elapsedMs);
         return this;
     }
 
     public Context transform() {
+        long startNanos = System.nanoTime();
         for(var transformer : transformers) {
             Logger.info("Running '%s'", transformer.name());
             transformer.transform(this);
             Logger.success("Completed running '%s' with %s changes", transformer.name(), transformer.changes());
             Logger.info("");
         }
+        long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+        Logger.info("Finished %s transformer(s) in %sms", transformers.size(), elapsedMs);
         return this;
     }
 
@@ -418,9 +426,25 @@ public class Context {
         return aggressiveOverload;
     }
 
-    
-    
-    
+    public boolean verifyOutput() {
+        return verifyOutput;
+    }
+
+    public boolean hasSeed() {
+        return seed != null;
+    }
+
+    public Long seed() {
+        return seed;
+    }
+
+    public Random random(String saltKey) {
+        if (seed == null) {
+            return new SecureRandom();
+        }
+        long mixed = seed ^ ((long) saltKey.hashCode() * 0x9E3779B97F4A7C15L);
+        return new Random(mixed);
+    }
 
     public static Context newInstance() {
         return new Context();
@@ -443,6 +467,16 @@ public class Context {
 
     public Context setAggressiveOverload(boolean aggressiveOverload) {
         this.aggressiveOverload = aggressiveOverload;
+        return this;
+    }
+
+    public Context setVerifyOutput(boolean verifyOutput) {
+        this.verifyOutput = verifyOutput;
+        return this;
+    }
+
+    public Context setSeed(Long seed) {
+        this.seed = seed;
         return this;
     }
 
