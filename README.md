@@ -1,15 +1,15 @@
-# KxwieGuard
+# Kiwi Guard
 
 **Java obfuscator** for JDK 21+ built on ASM 9.
 
-[![CI](https://img.shields.io/github/actions/workflow/status/Kxwie-Studios/kxwieguard/ci.yml?branch=main&style=flat-square)](https://github.com/Kxwie-Studios/kxwieguard/actions)
-[![Release](https://img.shields.io/github/v/release/Kxwie-Studios/kxwieguard?style=flat-square)](https://github.com/Kxwie-Studios/kxwieguard/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/Kxwie-Studios/kiwi-guard/ci.yml?branch=main&style=flat-square)](https://github.com/Kxwie-Studios/kiwi-guard/actions)
+[![Release](https://img.shields.io/github/v/release/Kxwie-Studios/kiwi-guard?style=flat-square)](https://github.com/Kxwie-Studios/kiwi-guard/releases/latest)
 [![Java 21+](https://img.shields.io/badge/Java-21%2B-informational?style=flat-square)](#requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)](./LICENSE)
 
-Runs a configurable 20-pass bytecode transformation pipeline — renaming, AES-256/XOR string encryption, number obfuscation, control-flow flattening and shuffling, opaque predicates, and `invokedynamic` reference hiding — verifies every emitted class with ASM `CheckClassAdapter`, and exports ProGuard-compatible mappings.
+Runs a configurable 21-pass bytecode transformation pipeline — hierarchy-aware renaming, AES-256/XOR string encryption, integer/float/double/long obfuscation, Mixed Boolean-Arithmetic (MBA) rewriting, control-flow flattening and shuffling, opaque predicates, and `invokedynamic` reference hiding — with built-in Fabric/Mixin/Forge/SPI framework protection, ASM `CheckClassAdapter` verification, and ProGuard-compatible mapping export.
 
-Prebuilt JARs are available on [Releases](https://github.com/Kxwie-Studios/kxwieguard/releases/latest). See [CHANGELOG.md](./CHANGELOG.md) and [SECURITY.md](./SECURITY.md).
+Prebuilt shaded JARs are available on [Releases](https://github.com/Kxwie-Studios/kiwi-guard/releases/latest). See [CHANGELOG.md](./CHANGELOG.md) and [SECURITY.md](./SECURITY.md).
 
 ## Requirements
 
@@ -27,9 +27,7 @@ The repository includes the Maven Wrapper, so a local Maven installation is not 
 .\mvnw.cmd package
 ```
 
-This runs the JUnit 5 test suite and outputs a shaded JAR at `target/kxwieguard-2.0.0.jar`.
-
-To run tests only (unit tests plus end-to-end compile, obfuscate, ASM bytecode verification, and isolated `URLClassLoader` execution):
+This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation and Fabric/Mixin/Forge/SPI mod verification) and outputs a shaded JAR at `target/kiwi-guard-2.1.0.jar`.
 
 ```bash
 ./mvnw test
@@ -41,7 +39,7 @@ Place configuration files inside a `workspace/` directory next to the working di
 
 ```text
 .
-├── kxwieguard-2.0.0.jar
+├── kiwi-guard-2.1.0.jar
 ├── in.jar
 ├── libs/
 └── workspace/
@@ -51,10 +49,10 @@ Place configuration files inside a `workspace/` directory next to the working di
     └── initOrder.json
 ```
 
-Run KxwieGuard from the command line:
+Run Kiwi Guard from the command line:
 
 ```bash
-java -jar kxwieguard-2.0.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
+java -jar kiwi-guard-2.1.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
 ```
 
 ### CLI Options
@@ -70,7 +68,7 @@ java -jar kxwieguard-2.0.0.jar --config=config.json --exclusions=exclusions.json
 | `--verify` | No | Run ASM `CheckClassAdapter` verification on every exported class before completing |
 | `--skipUpdateCheck` | No | Skip checking GitHub Releases on startup |
 
-After a run finishes, KxwieGuard exports mappings to both `workspace/mappings/latest.txt` and ProGuard format at `workspace/mappings/proguard.map`.
+After a run finishes, Kiwi Guard exports mappings to both `workspace/mappings/latest.txt` and ProGuard format at `workspace/mappings/proguard.map`.
 
 ## Configuration (`workspace/config.json`)
 
@@ -86,9 +84,10 @@ After a run finishes, KxwieGuard exports mappings to both `workspace/mappings/la
   "watermark": "",
   "aggressiveOverload": true,
   "verifyOutput": true,
+  "autoProtectFrameworks": true,
   "transformers": {
     "trim": { "enabled": true, "classes": true, "fields": true, "methods": true },
-    "renameFields": { "enabled": true, "preserveRecordNames": true, "prefix": "", "shuffle": true },
+    "renameFields": { "enabled": true, "preserveRecordNames": true, "renameEnumConstants": false, "prefix": "", "shuffle": true },
     "renameMethods": { "enabled": true, "prefix": "", "shuffle": true },
     "renameClasses": { "enabled": true, "prefix": "", "randomize": true, "widenAccess": true },
     "localNames": { "enabled": true },
@@ -100,6 +99,7 @@ After a run finishes, KxwieGuard exports mappings to both `workspace/mappings/la
     "integerEncrypt": { "enabled": true },
     "obfuscateNumbers": { "enabled": true, "longs": true, "floats": true, "doubles": true },
     "encryptStrings": { "enabled": true, "translateConcat": true, "minLength": 2, "mode": "mixed" },
+    "obfuscateArithmetic": { "enabled": true, "density": 2, "longs": true },
     "controlFlowFlatten": { "enabled": true, "useSalt": true },
     "controlFlowShuffle": { "enabled": true },
     "bogusJumps": { "enabled": true, "density": 8 },
@@ -116,9 +116,9 @@ After a run finishes, KxwieGuard exports mappings to both `workspace/mappings/la
 | Key | Settings | Behavior |
 | :--- | :--- | :--- |
 | `trim` | `classes`, `fields`, `methods` | Removes unreferenced non-hierarchical members and unreferenced empty classes |
-| `renameFields` | `preserveRecordNames`, `prefix`, `shuffle` | Renames fields across class hierarchies; optionally updates Java record `ObjectMethods` names |
+| `renameFields` | `preserveRecordNames`, `renameEnumConstants`, `prefix`, `shuffle` | Renames fields across class hierarchies; preserves Java record names and `ACC_ENUM` constants by default |
 | `renameMethods` | `prefix`, `shuffle` | Renames methods across inheritance trees, preserving library overrides, record accessors, and `LambdaMetafactory` SAM names |
-| `renameClasses` | `prefix`, `randomize`, `widenAccess` | Renames classes, optionally widens package-private access across packages, and updates `MANIFEST.MF` and `fabric.mod.json` |
+| `renameClasses` | `prefix`, `randomize`, `widenAccess` | Renames classes while preserving `NestHost` package affinity, widens access across packages, and remaps `MANIFEST.MF`, `fabric.mod.json`, and `META-INF/services/*` |
 | `localNames` | — | Clears `LocalVariableTable` and method parameter metadata |
 | `lineNumbers` | `remove` | Strips line number tables (`true`) or randomizes line numbers (`false`) |
 | `methodSalting` | — | Injects an `int` salt parameter propagated across call sites |
@@ -128,68 +128,23 @@ After a run finishes, KxwieGuard exports mappings to both `workspace/mappings/la
 | `integerEncrypt` | — | Encrypts integer pushes into a class-scoped packed array unpacked at `<clinit>` |
 | `obfuscateNumbers` | `longs`, `floats`, `doubles` | Obfuscates `long`, `float`, and `double` constants using salt-coupled XOR masks and raw-bit conversions |
 | `encryptStrings` | `translateConcat`, `minLength`, `mode` | Translates `StringConcatFactory` indys to `StringBuilder` and encrypts strings (`mixed`, `default`, `xor`, `aes`) with caller-bound decryptors |
+| `obfuscateArithmetic` | `density`, `longs` | Rewrites `int`/`long` add, sub, xor, and, or instructions into bit-exact Mixed Boolean-Arithmetic (MBA) identities |
 | `controlFlowFlatten` | `useSalt` | Routes blocks with matching stack frames through a `LOOKUPSWITCH` dispatcher |
 | `controlFlowShuffle` | — | Reorders basic blocks in methods without try-catch tables and repairs fall-through jumps |
 | `bogusJumps` | `density` | Inserts salt-seeded number-theoretic opaque predicate dead branches |
 | `exceptionFlow` | — | Attaches bogus `TryCatchBlockNode` ranges backed by out-of-range rethrow handlers |
 | `cleanDeadCode` | — | Removes unreachable instructions and prunes dead try-catch entries |
-| `referenceObfuscate` | — | Rewrites matched method and field accesses to `invokedynamic` with XOR-encrypted target descriptors |
+| `referenceObfuscate` | — | Rewrites matched public/safe method and field accesses to `invokedynamic` with XOR-encrypted target descriptors |
 | `stripMetadata` | `stripSourceFile`, `stripSignatures`, `stripInnerClasses`, `markSynthetic` | Strips debug/identifying attributes and marks obfuscated members `ACC_SYNTHETIC` |
 
-## Exclusions (`workspace/exclusions.json`)
+## Framework & Mod Protection (`autoProtectFrameworks`)
 
-Rules match original internal names (`/` separators). `*` acts as a wildcard, and prefixing a pattern with `!` creates an inclusion override (or a whitelist if only `!` patterns are present in a section).
+Enabled by default (`"autoProtectFrameworks": true`), Kiwi Guard automatically safeguards:
 
-- Classes: `com/example/MyClass`
-- Fields: `com/example/MyClass.myField Ljava/lang/String;`
-- Methods: `com/example/MyClass.myMethod(I)V`
+- **Fabric & SpongePowered Mixin**: reads `fabric.mod.json` entrypoints and `*.mixins.json` configs, remaps Fabric entrypoint classes, protects `onInitialize*` / `::method` signatures, and prevents injecting unsafe fields/methods or renaming `@Mixin`, `@Shadow`, `@Inject`, `@Redirect`, `@Overwrite`, `@Accessor`, and `@Invoker` targets.
+- **Forge & NeoForge**: protects `@Mod`, `@EventBusSubscriber`, and `@SubscribeEvent` classes and handlers from trimming, renaming, and parameter injection.
+- **Java SPI & Runnable JARs**: remaps `META-INF/services/*` service provider files and `META-INF/MANIFEST.MF` `Main-Class`/`Premain-Class`/`Agent-Class` attributes while protecting their entry classes from trimming.
 
-```json
-{
-  "global": {
-    "class": [
-      "com/example/publicapi/*"
-    ]
-  },
-  "renameClasses": {
-    "class": [
-      "com/example/KeepName",
-      "!com/example/publicapi/InternalOnly"
-    ]
-  },
-  "renameMethods": {
-    "method": [
-      "com/example/MyApi.entryPoint()V"
-    ]
-  }
-}
-```
+## License
 
-Both legacy keys (`renameClass`, `renameField`, `renameMethod`, `stringEncrypt`) and transformer config keys (`renameClasses`, `renameFields`, `renameMethods`, `encryptStrings`, `obfuscateNumbers`, `stripMetadata`, `cleanDeadCode`) are accepted.
-
-## Reference Targets (`workspace/references.json`)
-
-Used by `referenceObfuscate` to select which method and field instructions to wrap in `invokedynamic`:
-
-```json
-{
-  "methods": ["*"],
-  "fields": ["*"]
-}
-```
-
-## Class Init Order (`workspace/initOrder.json`)
-
-Optional `[before, after]` pairs used by `classSalting` when one class is guaranteed to initialize before another:
-
-```json
-[
-  ["com/example/Bootstrap", "com/example/Service"]
-]
-```
-
-## Notes
-
-- Keep `computeFrames: true` and `verifyOutput: true` enabled in CI pipelines.
-- Exclude classes or methods invoked via reflection, serialization, or external plugin loaders (`trim`, `rename*`, `methodSalting`, `methodParameterObfuscate`).
-- Signed input JARs have `META-INF/*.SF`, `*.RSA`, `*.DSA`, and `*.EC` stripped on export because modified bytecode invalidates existing signatures.
+MIT — see [LICENSE](LICENSE).

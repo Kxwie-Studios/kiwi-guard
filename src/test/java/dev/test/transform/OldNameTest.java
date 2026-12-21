@@ -1,8 +1,8 @@
 package dev.test.transform;
 
-import dev.kxwie.studios.kxwieguard.context.Context;
-import dev.kxwie.studios.kxwieguard.log.Logger;
-import dev.kxwie.studios.kxwieguard.transform.Transformer;
+import dev.kxwie.studios.kiwiguard.context.Context;
+import dev.kxwie.studios.kiwiguard.log.Logger;
+import dev.kxwie.studios.kiwiguard.transform.Transformer;
 
 public class OldNameTest extends Transformer {
     public OldNameTest() {
