@@ -1,25 +1,15 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/banner-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="./docs/banner-light.svg">
-  <img alt="KxwieGuard v2.0.0 — Java 21+ Bytecode Obfuscator" src="./docs/banner-dark.svg" width="100%">
-</picture>
+# KxwieGuard
 
-<p>
-  <a href="https://github.com/Kxwie-Studios/kxwieguard/actions"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Kxwie-Studios/kxwieguard/ci.yml?branch=main&style=flat-square&label=CI&labelColor=141619&color=4ea87e"></a>
-  <a href="https://github.com/Kxwie-Studios/kxwieguard/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/Kxwie-Studios/kxwieguard?style=flat-square&label=RELEASE&labelColor=141619&color=d96b43"></a>
-  <img alt="Java 21+" src="https://img.shields.io/badge/JAVA-21%2B-24272d?style=flat-square&labelColor=141619">
-  <a href="./LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/LICENSE-MIT-24272d?style=flat-square&labelColor=141619"></a>
-</p>
+**Java obfuscator** for JDK 21+ built on ASM 9.
 
-Java bytecode obfuscator targeting Java 21+ built on ASM 9. It reads a compiled JAR alongside its dependency classpath, executes a configurable 20-pass transformation pipeline, optionally verifies every emitted class with ASM `CheckClassAdapter`, and exports a remapped JAR with ProGuard-compatible mappings.
+[![CI](https://img.shields.io/github/actions/workflow/status/Kxwie-Studios/kxwieguard/ci.yml?branch=main&style=flat-square)](https://github.com/Kxwie-Studios/kxwieguard/actions)
+[![Release](https://img.shields.io/github/v/release/Kxwie-Studios/kxwieguard?style=flat-square)](https://github.com/Kxwie-Studios/kxwieguard/releases/latest)
+[![Java 21+](https://img.shields.io/badge/Java-21%2B-informational?style=flat-square)](#requirements)
+[![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)](./LICENSE)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/pipeline-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="./docs/pipeline-light.svg">
-  <img alt="KxwieGuard 20-Pass Transformation Pipeline" src="./docs/pipeline-dark.svg" width="100%">
-</picture>
+Runs a configurable 20-pass bytecode transformation pipeline — renaming, AES-256/XOR string encryption, number obfuscation, control-flow flattening and shuffling, opaque predicates, and `invokedynamic` reference hiding — verifies every emitted class with ASM `CheckClassAdapter`, and exports ProGuard-compatible mappings.
 
-Prebuilt shaded JARs are published on [GitHub Releases](https://github.com/Kxwie-Studios/kxwieguard/releases/latest). See [CHANGELOG.md](./CHANGELOG.md) for release notes and [SECURITY.md](./SECURITY.md) for vulnerability disclosure.
+Prebuilt JARs are available on [Releases](https://github.com/Kxwie-Studios/kxwieguard/releases/latest). See [CHANGELOG.md](./CHANGELOG.md) and [SECURITY.md](./SECURITY.md).
 
 ## Requirements
 
