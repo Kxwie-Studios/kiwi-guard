@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="172" viewBox="0 0 880 172" fill="none">
+  <rect x="0.5" y="0.5" width="879" height="171" rx="4" fill="#0e0f11" stroke="#24272d"/>
+  <text x="20" y="24" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#6e6c66" letter-spacing="1">TRANSFORMATION PIPELINE</text>
+  <rect x="20" y="40" width="150" height="112" rx="3" fill="#141619" stroke="#24272d"/>
+  <text x="32" y="60" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#d96b43">01 INGEST</text>
+  <text x="32" y="82" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#f0eee9">Graph &amp; Classpath</text>
+  <text x="32" y="102" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">in.jar + libs + jrt:/</text>
+  <text x="32" y="120" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">SimpleHierarchy</text>
+  <text x="32" y="138" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">ReferenceGraph</text>
+  <path d="M170 96 H192" stroke="#353942" stroke-width="1.5"/>
+  <polygon points="192,92 198,96 192,100" fill="#d96b43"/>
+  <rect x="198" y="40" width="150" height="112" rx="3" fill="#141619" stroke="#24272d"/>
+  <text x="210" y="60" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#d96b43">02 STRUCTURAL</text>
+  <text x="210" y="82" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#f0eee9">Trim &amp; Remap</text>
+  <text x="210" y="102" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">trim + rename*</text>
+  <text x="210" y="120" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">record &amp; SAM safe</text>
+  <text x="210" y="138" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">locals &amp; lines</text>
+  <path d="M348 96 H370" stroke="#353942" stroke-width="1.5"/>
+  <polygon points="370,92 376,96 370,100" fill="#d96b43"/>
+  <rect x="376" y="40" width="150" height="112" rx="3" fill="#141619" stroke="#24272d"/>
+  <text x="388" y="60" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#d96b43">03 DATA &amp; SALTS</text>
+  <text x="388" y="82" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#f0eee9">Salts &amp; Crypto</text>
+  <text x="388" y="102" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">method/class salt</text>
+  <text x="388" y="120" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">int + raw-bit num</text>
+  <text x="388" y="138" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">AES-256 / XOR str</text>
+  <path d="M526 96 H548" stroke="#353942" stroke-width="1.5"/>
+  <polygon points="548,92 554,96 548,100" fill="#d96b43"/>
+  <rect x="554" y="40" width="150" height="112" rx="3" fill="#141619" stroke="#24272d"/>
+  <text x="566" y="60" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#d96b43">04 FLOW &amp; INDY</text>
+  <text x="566" y="82" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#f0eee9">CFG &amp; Indirection</text>
+  <text x="566" y="102" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">flatten + shuffle</text>
+  <text x="566" y="120" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">opaque + trap CFG</text>
+  <text x="566" y="138" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">invokedynamic ref</text>
+  <path d="M704 96 H726" stroke="#353942" stroke-width="1.5"/>
+  <polygon points="726,92 732,96 726,100" fill="#4ea87e"/>
+  <rect x="732" y="40" width="128" height="112" rx="3" fill="#141619" stroke="#4ea87e"/>
+  <text x="744" y="60" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#4ea87e">05 VERIFY</text>
+  <text x="744" y="82" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#f0eee9">Audit &amp; Export</text>
+  <text x="744" y="102" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">stripMetadata</text>
+  <text x="744" y="120" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">CheckClassAdapter</text>
+  <text x="744" y="138" font-family="ui-monospace, monospace" font-size="10.5" fill="#a19e96">out.jar + map</text>
+</svg>
