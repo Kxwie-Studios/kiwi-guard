@@ -81,40 +81,31 @@ public class SimpleInterpreter extends Interpreter<SimpleValue> implements Opcod
                 return SimpleValue.DOUBLE_VALUE;
             case LDC:
                 var value = ((LdcInsnNode) insn).cst;
-                switch (value) {
-                    case Integer ignored -> {
-                        return SimpleValue.INT_VALUE;
+                if (value instanceof Integer) {
+                    return SimpleValue.INT_VALUE;
+                } else if (value instanceof Float) {
+                    return SimpleValue.FLOAT_VALUE;
+                } else if (value instanceof Long) {
+                    return SimpleValue.LONG_VALUE;
+                } else if (value instanceof Double) {
+                    return SimpleValue.DOUBLE_VALUE;
+                } else if (value instanceof String) {
+                    return newValue(Type.getObjectType("java/lang/String"));
+                } else if (value instanceof Type type) {
+                    int sort = type.getSort();
+                    if (sort == Type.OBJECT || sort == Type.ARRAY) {
+                        return newValue(Type.getObjectType("java/lang/Class"));
+                    } else if (sort == Type.METHOD) {
+                        return newValue(Type.getObjectType("java/lang/invoke/MethodType"));
+                    } else {
+                        throw new AnalyzerException(insn, "Illegal LDC value " + value);
                     }
-                    case Float ignored -> {
-                        return SimpleValue.FLOAT_VALUE;
-                    }
-                    case Long ignored -> {
-                        return SimpleValue.LONG_VALUE;
-                    }
-                    case Double ignored -> {
-                        return SimpleValue.DOUBLE_VALUE;
-                    }
-                    case String ignored -> {
-                        return newValue(Type.getObjectType("java/lang/String"));
-                    }
-                    case Type type -> {
-                        int sort = type.getSort();
-
-                        if (sort == Type.OBJECT || sort == Type.ARRAY) {
-                            return newValue(Type.getObjectType("java/lang/Class"));
-                        } else if (sort == Type.METHOD) {
-                            return newValue(Type.getObjectType("java/lang/invoke/MethodType"));
-                        } else {
-                            throw new AnalyzerException(insn, "Illegal LDC value " + value);
-                        }
-                    }
-                    case Handle ignored -> {
-                        return newValue(Type.getObjectType("java/lang/invoke/MethodHandle"));
-                    }
-                    case ConstantDynamic condy -> {
-                        return newValue(Type.getType(condy.getDescriptor()));
-                    }
-                    case null, default -> throw new AnalyzerException(insn, "Illegal LDC: " + value);
+                } else if (value instanceof Handle) {
+                    return newValue(Type.getObjectType("java/lang/invoke/MethodHandle"));
+                } else if (value instanceof ConstantDynamic condy) {
+                    return newValue(Type.getType(condy.getDescriptor()));
+                } else {
+                    throw new AnalyzerException(insn, "Illegal LDC: " + value);
                 }
             case JSR:
                 return SimpleValue.RETURNADDRESS_VALUE;
@@ -252,7 +243,7 @@ public class SimpleInterpreter extends Interpreter<SimpleValue> implements Opcod
     }
 
     public SimpleValue handleInitializer(AbstractInsnNode insn, String desc, List<? extends SimpleValue> values, SimpleFrame frame) {
-        var value = values.getFirst();
+        var value = values.get(0);
         if (value.isThis() && !value.isInitializedThis()) {
             var initialized = new SimpleValue(value.type()).setThis().setInitializedThis();
             replaceInFrame(frame, value, initialized);

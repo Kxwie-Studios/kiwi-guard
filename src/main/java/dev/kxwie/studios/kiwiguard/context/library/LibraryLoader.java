@@ -125,14 +125,12 @@ public class LibraryLoader {
     private void handleEntry(ZipFile zip, ZipEntry entry) {
         var name = entry.getName();
         try (var in = zip.getInputStream(entry)) {
-            switch (name) {
-                case String s when s.endsWith(".class") -> {
-                    var clazz = new JClass(ClassUtils.readAsDependency(in));
-                    clazz.setLibrary();
-                    context.addLibrary(clazz);
-                }
-                case String s when s.endsWith(".jar") -> parseJar(in.readAllBytes());
-                default -> {}
+            if (name.endsWith(".class")) {
+                var clazz = new JClass(ClassUtils.readAsDependency(in));
+                clazz.setLibrary();
+                context.addLibrary(clazz);
+            } else if (name.endsWith(".jar")) {
+                parseJar(in.readAllBytes());
             }
         } catch (IOException ignored) {
         }

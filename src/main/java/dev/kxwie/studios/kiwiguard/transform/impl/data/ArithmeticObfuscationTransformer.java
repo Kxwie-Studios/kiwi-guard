@@ -5,8 +5,8 @@ import dev.kxwie.studios.kiwiguard.exclude.Exclusions;
 import dev.kxwie.studios.kiwiguard.property.Property;
 import dev.kxwie.studios.kiwiguard.transform.Setting;
 import dev.kxwie.studios.kiwiguard.transform.Transformer;
+import java.util.Random;
 import org.objectweb.asm.Type;
-import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
@@ -52,7 +52,7 @@ public class ArithmeticObfuscationTransformer extends Transformer {
 
                     int op = insn.getOpcode();
                     boolean isIntOp = op == IADD || op == ISUB || op == IXOR || op == IAND || op == IOR;
-                    boolean isLongOp = longs.value() && (op == LADD || op == LSUB || op == LXOR);
+                    boolean isLongOp = longs.value() && (op == LADD || op == LSUB || op == LXOR || op == LAND || op == LOR);
                     if (!isIntOp && !isLongOp)
                         continue;
 
@@ -69,13 +69,13 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                             intA = method.allocVar(Type.INT_TYPE);
                             intB = method.allocVar(Type.INT_TYPE);
                         }
-                        mba = buildIntMba(op, intA, intB);
+                        mba = buildIntMba(op, intA, intB, rng);
                     } else {
                         if (longA == -1) {
                             longA = method.allocVar(Type.LONG_TYPE);
                             longB = method.allocVar(Type.LONG_TYPE);
                         }
-                        mba = buildLongMba(op, longA, longB);
+                        mba = buildLongMba(op, longA, longB, rng);
                     }
 
                     method.insns().insertBefore(insn, mba);
@@ -90,97 +90,233 @@ public class ArithmeticObfuscationTransformer extends Transformer {
         }
     }
 
-    private static InsnList buildIntMba(int op, int a, int b) {
+    private static InsnList buildIntMba(int op, int a, int b, Random rng) {
         var list = new InsnList();
         list.add(new VarInsnNode(ISTORE, b));
         list.add(new VarInsnNode(ISTORE, a));
+        int variant = rng.nextInt(3);
 
         switch (op) {
             case IADD -> {
-                list.add(new VarInsnNode(ILOAD, a));
-                list.add(new VarInsnNode(ILOAD, b));
-                list.add(new InsnNode(IXOR));
-                list.add(new VarInsnNode(ILOAD, a));
-                list.add(new VarInsnNode(ILOAD, b));
-                list.add(new InsnNode(IAND));
-                list.add(new InsnNode(ICONST_1));
-                list.add(new InsnNode(ISHL));
-                list.add(new InsnNode(IADD));
+                if (variant == 0) {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(ISHL));
+                    list.add(new InsnNode(IADD));
+                } else if (variant == 1) {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IOR));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(ISHL));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(ISUB));
+                } else {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IOR));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(IADD));
+                }
             }
             case ISUB -> {
-                list.add(new VarInsnNode(ILOAD, a));
-                list.add(new VarInsnNode(ILOAD, b));
-                list.add(new InsnNode(ICONST_M1));
-                list.add(new InsnNode(IXOR));
-                list.add(new InsnNode(IAND));
-                list.add(new VarInsnNode(ILOAD, a));
-                list.add(new InsnNode(ICONST_M1));
-                list.add(new InsnNode(IXOR));
-                list.add(new VarInsnNode(ILOAD, b));
-                list.add(new InsnNode(IAND));
-                list.add(new InsnNode(ISUB));
+                if (variant == 0) {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(IAND));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(ISUB));
+                } else if (variant == 1) {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(ISHL));
+                    list.add(new InsnNode(ISUB));
+                } else {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(ISHL));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(ISUB));
+                }
             }
             case IXOR -> {
-                list.add(new VarInsnNode(ILOAD, a));
-                list.add(new VarInsnNode(ILOAD, b));
-                list.add(new InsnNode(IOR));
-                list.add(new VarInsnNode(ILOAD, a));
-                list.add(new VarInsnNode(ILOAD, b));
-                list.add(new InsnNode(IAND));
-                list.add(new InsnNode(ISUB));
+                if (variant == 0) {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IOR));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(ISUB));
+                } else if (variant == 1) {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IADD));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(ISHL));
+                    list.add(new InsnNode(ISUB));
+                } else {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IAND));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(IOR));
+                }
             }
             case IOR -> {
-                list.add(new VarInsnNode(ILOAD, a));
-                list.add(new VarInsnNode(ILOAD, b));
-                list.add(new InsnNode(IXOR));
-                list.add(new VarInsnNode(ILOAD, a));
-                list.add(new VarInsnNode(ILOAD, b));
-                list.add(new InsnNode(IAND));
-                list.add(new InsnNode(IADD));
+                if (variant == 0) {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(IADD));
+                } else if (variant == 1) {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IADD));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(ISUB));
+                } else {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                }
             }
             case IAND -> {
-                list.add(new VarInsnNode(ILOAD, a));
-                list.add(new VarInsnNode(ILOAD, b));
-                list.add(new InsnNode(IOR));
-                list.add(new VarInsnNode(ILOAD, a));
-                list.add(new VarInsnNode(ILOAD, b));
-                list.add(new InsnNode(IXOR));
-                list.add(new InsnNode(ISUB));
+                if (variant == 0) {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IOR));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(ISUB));
+                } else if (variant == 1) {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IADD));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IOR));
+                    list.add(new InsnNode(ISUB));
+                } else {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(IOR));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                }
             }
             default -> {}
         }
         return list;
     }
 
-    private static InsnList buildLongMba(int op, int a, int b) {
+    private static InsnList buildLongMba(int op, int a, int b, Random rng) {
         var list = new InsnList();
         list.add(new VarInsnNode(LSTORE, b));
         list.add(new VarInsnNode(LSTORE, a));
+        int variant = rng.nextInt(2);
 
         switch (op) {
             case LADD -> {
-                list.add(new VarInsnNode(LLOAD, a));
-                list.add(new VarInsnNode(LLOAD, b));
-                list.add(new InsnNode(LXOR));
-                list.add(new VarInsnNode(LLOAD, a));
-                list.add(new VarInsnNode(LLOAD, b));
-                list.add(new InsnNode(LAND));
-                list.add(new InsnNode(ICONST_1));
-                list.add(new InsnNode(LSHL));
-                list.add(new InsnNode(LADD));
+                if (variant == 0) {
+                    list.add(new VarInsnNode(LLOAD, a));
+                    list.add(new VarInsnNode(LLOAD, b));
+                    list.add(new InsnNode(LXOR));
+                    list.add(new VarInsnNode(LLOAD, a));
+                    list.add(new VarInsnNode(LLOAD, b));
+                    list.add(new InsnNode(LAND));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(LSHL));
+                    list.add(new InsnNode(LADD));
+                } else {
+                    list.add(new VarInsnNode(LLOAD, a));
+                    list.add(new VarInsnNode(LLOAD, b));
+                    list.add(new InsnNode(LOR));
+                    list.add(new VarInsnNode(LLOAD, a));
+                    list.add(new VarInsnNode(LLOAD, b));
+                    list.add(new InsnNode(LAND));
+                    list.add(new InsnNode(LADD));
+                }
             }
             case LSUB -> {
-                list.add(new VarInsnNode(LLOAD, a));
-                list.add(new VarInsnNode(LLOAD, b));
-                list.add(new LdcInsnNode(-1L));
-                list.add(new InsnNode(LXOR));
-                list.add(new InsnNode(LAND));
-                list.add(new VarInsnNode(LLOAD, a));
-                list.add(new LdcInsnNode(-1L));
-                list.add(new InsnNode(LXOR));
-                list.add(new VarInsnNode(LLOAD, b));
-                list.add(new InsnNode(LAND));
-                list.add(new InsnNode(LSUB));
+                if (variant == 0) {
+                    list.add(new VarInsnNode(LLOAD, a));
+                    list.add(new VarInsnNode(LLOAD, b));
+                    list.add(new LdcInsnNode(-1L));
+                    list.add(new InsnNode(LXOR));
+                    list.add(new InsnNode(LAND));
+                    list.add(new VarInsnNode(LLOAD, a));
+                    list.add(new LdcInsnNode(-1L));
+                    list.add(new InsnNode(LXOR));
+                    list.add(new VarInsnNode(LLOAD, b));
+                    list.add(new InsnNode(LAND));
+                    list.add(new InsnNode(LSUB));
+                } else {
+                    list.add(new VarInsnNode(LLOAD, a));
+                    list.add(new VarInsnNode(LLOAD, b));
+                    list.add(new InsnNode(LXOR));
+                    list.add(new VarInsnNode(LLOAD, a));
+                    list.add(new LdcInsnNode(-1L));
+                    list.add(new InsnNode(LXOR));
+                    list.add(new VarInsnNode(LLOAD, b));
+                    list.add(new InsnNode(LAND));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(LSHL));
+                    list.add(new InsnNode(LSUB));
+                }
             }
             case LXOR -> {
                 list.add(new VarInsnNode(LLOAD, a));
@@ -189,6 +325,24 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                 list.add(new VarInsnNode(LLOAD, a));
                 list.add(new VarInsnNode(LLOAD, b));
                 list.add(new InsnNode(LAND));
+                list.add(new InsnNode(LSUB));
+            }
+            case LOR -> {
+                list.add(new VarInsnNode(LLOAD, a));
+                list.add(new VarInsnNode(LLOAD, b));
+                list.add(new InsnNode(LXOR));
+                list.add(new VarInsnNode(LLOAD, a));
+                list.add(new VarInsnNode(LLOAD, b));
+                list.add(new InsnNode(LAND));
+                list.add(new InsnNode(LADD));
+            }
+            case LAND -> {
+                list.add(new VarInsnNode(LLOAD, a));
+                list.add(new VarInsnNode(LLOAD, b));
+                list.add(new InsnNode(LOR));
+                list.add(new VarInsnNode(LLOAD, a));
+                list.add(new VarInsnNode(LLOAD, b));
+                list.add(new InsnNode(LXOR));
                 list.add(new InsnNode(LSUB));
             }
             default -> {}

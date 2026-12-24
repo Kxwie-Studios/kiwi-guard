@@ -83,8 +83,7 @@ public class ReferenceObfuscationTransformer extends Transformer {
                     if(!frame.isInitThis())
                         continue;
 
-                    switch (insn) {
-                        case MethodInsnNode call -> {
+                    if (insn instanceof MethodInsnNode call) {
                             if(call.owner.startsWith("["))
                                 continue;
 
@@ -145,8 +144,7 @@ public class ReferenceObfuscationTransformer extends Transformer {
                             method.insns().insertBefore(call, list);
                             method.insns().remove(call);
                             markChange();
-                        }
-                        case FieldInsnNode field -> {
+                        } else if (insn instanceof FieldInsnNode field) {
                             if(!context.referenceManager().canObfuscate(field))
                                 continue;
 
@@ -224,8 +222,6 @@ public class ReferenceObfuscationTransformer extends Transformer {
                             method.insns().remove(field);
                             markChange();
                         }
-                        default -> {}
-                    }
                 }
             }
         }

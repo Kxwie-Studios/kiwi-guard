@@ -256,7 +256,7 @@ class MinecraftModProtectionTest {
                         long[] lvals = {0L, 1L, -1L, Long.MAX_VALUE, Long.MIN_VALUE, 0x123456789ABCDEF0L};
                         for (long a : lvals) {
                             for (long b : lvals) {
-                                acc = (acc + (a + b)) ^ (a - b) ^ (a ^ b);
+                                acc = (acc + (a + b)) ^ (a - b) ^ (a ^ b) ^ (a & b) ^ (a | b);
                             }
                         }
                         return acc;
@@ -275,5 +275,48 @@ class MinecraftModProtectionTest {
         assertTrue(mba.changes() > 0, "ArithmeticObfuscationTransformer should rewrite arithmetic ops");
         Object actual = ObfuscatorTestHarness.invokeStatic(outputJar, "app.MathStress", "run");
         assertEquals(expected, actual, "MBA arithmetic rewrite must be bit-exact across MIN/MAX/negative edge cases");
+    }
+
+    @Test
+    void directCliPresetInitAndVersionWorkEndToEnd(@TempDir Path tempDir) throws Exception {
+        assertEquals(0, Main.run(new String[]{"--version"}));
+        assertEquals(0, Main.run(new String[]{"--help"}));
+
+        Path ws = tempDir.resolve("ws");
+        dev.kxwie.studios.kiwiguard.context.Context.setWorkspaceDir(ws.toFile());
+        try {
+            assertEquals(0, Main.run(new String[]{"--init"}));
+            assertTrue(java.nio.file.Files.isRegularFile(ws.resolve("config.json")));
+            assertTrue(java.nio.file.Files.isRegularFile(ws.resolve("exclusions.json")));
+
+            var sources = Map.of("demo.DirectEntry", """
+                    package demo;
+                    public final class DirectEntry {
+                        public static int compute(int x, int y) {
+                            int sum = (x + y) ^ (x - y);
+                            return ("k:" + sum).length() + sum;
+                        }
+                    }
+                    """);
+            String manifest = "Manifest-Version: 1.0\nMain-Class: demo.DirectEntry\n\n";
+            Path inJar = ObfuscatorTestHarness.compileToJar(
+                    tempDir, "direct-in.jar", sources,
+                    Map.of("META-INF/MANIFEST.MF", manifest.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            Path outJar = tempDir.resolve("direct-out.jar");
+
+            int code = Main.run(new String[]{
+                    "--in=" + inJar,
+                    "--out=" + outJar,
+                    "--preset=strong",
+                    "--seed=424242",
+                    "--verify",
+                    "--skipUpdateCheck"
+            });
+            assertEquals(0, code, "Direct --in/--out CLI preset mode should succeed");
+            assertTrue(java.nio.file.Files.isRegularFile(outJar));
+            ObfuscatorTestHarness.verifyJarBytecode(outJar);
+        } finally {
+            dev.kxwie.studios.kiwiguard.context.Context.setWorkspaceDir(null);
+        }
     }
 }

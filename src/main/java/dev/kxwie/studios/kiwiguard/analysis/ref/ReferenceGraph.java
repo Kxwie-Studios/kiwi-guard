@@ -63,63 +63,54 @@ public class ReferenceGraph {
     }
 
     private void buildInMethod(JClass clazz, JMethod caller) {
-        for(var insn : caller.insns()) {
-            switch (insn) {
-                case MethodInsnNode call -> {
-                    if(call.owner.startsWith("["))
-                        break;
+        for (var insn : caller.insns()) {
+            if (insn instanceof MethodInsnNode call) {
+                if (call.owner.startsWith("["))
+                    continue;
 
-                    var node = construct(clazz, caller, insn, call.owner, call.name, call.desc);
-                    if(node == null)
-                        break;
-
+                var node = construct(clazz, caller, insn, call.owner, call.name, call.desc);
+                if (node != null) {
                     add(node);
                 }
-                case InvokeDynamicInsnNode indy -> {
-                    handleHandle(clazz, caller, insn, indy.bsm);
+            } else if (insn instanceof InvokeDynamicInsnNode indy) {
+                handleHandle(clazz, caller, insn, indy.bsm);
 
-                    if ("java/lang/invoke/LambdaMetafactory".equals(indy.bsm.getOwner())
-                            && indy.bsmArgs != null
-                            && indy.bsmArgs.length >= 1
-                            && indy.bsmArgs[0] instanceof Type samMethodType) {
-                        var samOwner = Type.getReturnType(indy.desc);
-                        if (samOwner.getSort() == Type.OBJECT) {
-                            var samNode = construct(clazz, caller, insn, samOwner.getInternalName(), indy.name, samMethodType.getDescriptor());
-                            if (samNode != null) {
-                                add(samNode);
-                            }
+                if ("java/lang/invoke/LambdaMetafactory".equals(indy.bsm.getOwner())
+                        && indy.bsmArgs != null
+                        && indy.bsmArgs.length >= 1
+                        && indy.bsmArgs[0] instanceof Type samMethodType) {
+                    var samOwner = Type.getReturnType(indy.desc);
+                    if (samOwner.getSort() == Type.OBJECT) {
+                        var samNode = construct(clazz, caller, insn, samOwner.getInternalName(), indy.name, samMethodType.getDescriptor());
+                        if (samNode != null) {
+                            add(samNode);
                         }
                     }
-
-                    for(var arg : indy.bsmArgs) {
-                        if(!(arg instanceof Handle h))
-                            continue;
-
-                        handleHandle(clazz, caller, insn, h);
-                    }
                 }
-                case LdcInsnNode ldc when ldc.cst instanceof ConstantDynamic condy -> {
-                    handleHandle(clazz, caller, insn, condy.getBootstrapMethod());
 
-                    for(int i = 0; i < condy.getBootstrapMethodArgumentCount(); i++) {
-                        var arg = condy.getBootstrapMethodArgument(i);
-                        if(!(arg instanceof Handle h))
-                            continue;
+                for (var arg : indy.bsmArgs) {
+                    if (!(arg instanceof Handle h))
+                        continue;
 
-                        handleHandle(clazz, caller, insn, h);
-                    }
-                }
-                case LdcInsnNode ldc when ldc.cst instanceof Handle h -> {
                     handleHandle(clazz, caller, insn, h);
                 }
-                case FieldInsnNode field -> {
-                    var node = constructField(clazz, caller, insn, field.owner, field.name, field.desc);
-                    if(node == null)
-                        break;
+            } else if (insn instanceof LdcInsnNode ldc && ldc.cst instanceof ConstantDynamic condy) {
+                handleHandle(clazz, caller, insn, condy.getBootstrapMethod());
 
+                for (int i = 0; i < condy.getBootstrapMethodArgumentCount(); i++) {
+                    var arg = condy.getBootstrapMethodArgument(i);
+                    if (!(arg instanceof Handle h))
+                        continue;
+
+                    handleHandle(clazz, caller, insn, h);
+                }
+            } else if (insn instanceof LdcInsnNode ldc && ldc.cst instanceof Handle h) {
+                handleHandle(clazz, caller, insn, h);
+            } else if (insn instanceof FieldInsnNode field) {
+                var node = constructField(clazz, caller, insn, field.owner, field.name, field.desc);
+                if (node != null) {
                     add(node);
                 }
-                default -> {}
             }
         }
     }

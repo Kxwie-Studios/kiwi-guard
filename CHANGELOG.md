@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.2.0
+
+### Added
+- **JDK 17+ runtime compatibility**: Lowered compilation target from `--release 21` to `--release 17` so `kiwi-guard-2.2.0.jar` runs directly on JDK 17, 21, and 25 while ASM 9.9.1 continues protecting JDK 25 bytecode.
+- **Direct CLI preset mode**: `--in=<in.jar> --out=<out.jar> [--preset=standard|strong|mod] [--libs=<dir>]` for one-command obfuscation without manually writing JSON configs.
+- **Workspace scaffolding & CLI flags**: Added `--init` (generates starter `workspace/config.json` and `workspace/exclusions.json`), `-V`/`--version`, and `-h`/`--help`.
+- **Polymorphic MBA & expanded opaque predicates**: `ArithmeticObfuscationTransformer` now rotates across multiple bit-exact MBA identities per operator and adds `LAND`/`LOR` rewriting; `BogusJumpTransformer` adds two additional number-theoretic opaque predicate families (6 total).
+
 ## v2.1.0
 
 ### Added

@@ -59,11 +59,13 @@ public class ConfigWriter implements Writer {
             transformerObject.add("enabled", new JsonPrimitive(active != null));
 
             for(var setting : source.settings()) {
-                switch (setting.value()) {
-                    case String s -> transformerObject.add(setting.key(), new JsonPrimitive(s));
-                    case Integer i -> transformerObject.add(setting.key(), new JsonPrimitive(i));
-                    case Boolean b -> transformerObject.add(setting.key(), new JsonPrimitive(b));
-                    default -> {}
+                var val = setting.value();
+                if (val instanceof String s) {
+                    transformerObject.add(setting.key(), new JsonPrimitive(s));
+                } else if (val instanceof Integer i) {
+                    transformerObject.add(setting.key(), new JsonPrimitive(i));
+                } else if (val instanceof Boolean b) {
+                    transformerObject.add(setting.key(), new JsonPrimitive(b));
                 }
             }
             transformerJson.add(source.key(), transformerObject);

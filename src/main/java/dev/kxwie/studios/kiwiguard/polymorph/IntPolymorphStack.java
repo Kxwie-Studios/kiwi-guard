@@ -46,8 +46,8 @@ public class IntPolymorphStack extends Stack<IntMask<?>> {
     }
 
     public int applyInverse(int n) {
-        for(var mask : this.reversed()) {
-            n = mask.applyInverse(n);
+        for (int i = this.size() - 1; i >= 0; i--) {
+            n = this.get(i).applyInverse(n);
         }
 
         return n;

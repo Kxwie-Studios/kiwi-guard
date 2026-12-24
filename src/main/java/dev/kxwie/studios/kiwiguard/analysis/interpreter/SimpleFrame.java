@@ -52,11 +52,11 @@ public class SimpleFrame extends Frame<SimpleValue> {
     private void executeInvokeSpecial(SimpleInterpreter interpreter, AbstractInsnNode insn, String methodDescriptor) {
         var valueList = new ArrayList<SimpleValue>();
         for (int i = Type.getArgumentCount(methodDescriptor); i > 0; --i) {
-            valueList.addFirst(pop());
+            valueList.add(0, pop());
         }
 
         if(insn.getOpcode() != Opcodes.INVOKESTATIC)
-            valueList.addFirst(pop());
+            valueList.add(0, pop());
         if(Type.getReturnType(methodDescriptor) == Type.VOID_TYPE) {
             interpreter.handleInitializer(insn, methodDescriptor, valueList, this);
         } else {

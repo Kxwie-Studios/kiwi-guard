@@ -1,19 +1,19 @@
 # Kiwi Guard
 
-**Java obfuscator** for JDK 21+ built on ASM 9.
+**Java obfuscator** for JDK 17+ built on ASM 9.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Kxwie-Studios/kiwi-guard/ci.yml?branch=main&style=flat-square)](https://github.com/Kxwie-Studios/kiwi-guard/actions)
 [![Release](https://img.shields.io/github/v/release/Kxwie-Studios/kiwi-guard?style=flat-square)](https://github.com/Kxwie-Studios/kiwi-guard/releases/latest)
-[![Java 21+](https://img.shields.io/badge/Java-21%2B-informational?style=flat-square)](#requirements)
+[![Java 17+](https://img.shields.io/badge/Java-17%2B-informational?style=flat-square)](#requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)](./LICENSE)
 
-Runs a configurable 21-pass bytecode transformation pipeline — hierarchy-aware renaming, AES-256/XOR string encryption, integer/float/double/long obfuscation, Mixed Boolean-Arithmetic (MBA) rewriting, control-flow flattening and shuffling, opaque predicates, and `invokedynamic` reference hiding — with built-in Fabric/Mixin/Forge/SPI framework protection, ASM `CheckClassAdapter` verification, and ProGuard-compatible mapping export.
+Runs a configurable 21-pass bytecode transformation pipeline — hierarchy-aware renaming, AES-256/XOR string encryption, integer/float/double/long obfuscation, polymorphic Mixed Boolean-Arithmetic (MBA) rewriting, control-flow flattening and shuffling, 6-family opaque predicates, and `invokedynamic` reference hiding — with built-in Fabric/Mixin/Forge/SPI framework protection, direct `--in`/`--out` CLI presets, ASM `CheckClassAdapter` verification, and ProGuard-compatible mapping export.
 
 Prebuilt shaded JARs are available on [Releases](https://github.com/Kxwie-Studios/kiwi-guard/releases/latest). See [CHANGELOG.md](./CHANGELOG.md) and [SECURITY.md](./SECURITY.md).
 
 ## Requirements
 
-- JDK 21 or newer (compiled with `--release 21`, no preview flags required)
+- JDK 17 or newer (compiled with `--release 17`, supports obfuscating bytecode up to JDK 25 via ASM 9.9.1)
 
 ## Building
 
@@ -27,7 +27,7 @@ The repository includes the Maven Wrapper, so a local Maven installation is not 
 .\mvnw.cmd package
 ```
 
-This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation and Fabric/Mixin/Forge/SPI mod verification) and outputs a shaded JAR at `target/kiwi-guard-2.1.0.jar`.
+This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation and Fabric/Mixin/Forge/SPI mod verification) and outputs a shaded JAR at `target/kiwi-guard-2.2.0.jar`.
 
 ```bash
 ./mvnw test
@@ -35,31 +35,32 @@ This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation and 
 
 ## Usage
 
-Place configuration files inside a `workspace/` directory next to the working directory where you run the JAR:
-
-```text
-.
-├── kiwi-guard-2.1.0.jar
-├── in.jar
-├── libs/
-└── workspace/
-    ├── config.json
-    ├── exclusions.json
-    ├── references.json
-    └── initOrder.json
-```
-
-Run Kiwi Guard from the command line:
+### Direct CLI Mode (no config file required)
 
 ```bash
-java -jar kiwi-guard-2.1.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
+java -jar kiwi-guard-2.2.0.jar --in=app.jar --out=app-obf.jar --preset=strong --verify
+```
+
+Available presets: `standard` (default), `strong`, and `mod` (Fabric/Mixin/Forge safe).
+
+### Workspace Config Mode
+
+Generate a starter `workspace/config.json` and `workspace/exclusions.json`, or edit your own:
+
+```bash
+java -jar kiwi-guard-2.2.0.jar --init
+java -jar kiwi-guard-2.2.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
 ```
 
 ### CLI Options
 
 | Flag | Required | Description |
 | :--- | :---: | :--- |
-| `--config=<file>` | Yes | Main JSON config resolved under `workspace/` |
+| `--in=<jar>` / `--out=<jar>` | Alt | Direct CLI mode (obfuscates without authoring `config.json`) |
+| `--preset=<name>` | No | Direct mode preset: `standard`, `strong`, or `mod` |
+| `--libs=<dir>` | No | Optional library directory for direct CLI mode |
+| `--init` | No | Generates starter `workspace/config.json` and `workspace/exclusions.json` |
+| `--config=<file>` | Alt | Main JSON config resolved under `workspace/` |
 | `--exclusions=<file>` | No | Exclusion/inclusion rules resolved under `workspace/` |
 | `--references=<file>` | No | Target patterns for `referenceObfuscate`, resolved under `workspace/` |
 | `--initOrder=<file>` | No | Class initialization order pairs for `classSalting`, resolved under `workspace/` |
@@ -67,6 +68,7 @@ java -jar kiwi-guard-2.1.0.jar --config=config.json --exclusions=exclusions.json
 | `--seed=<long>` | No | Deterministic 64-bit RNG seed for reproducible builds |
 | `--verify` | No | Run ASM `CheckClassAdapter` verification on every exported class before completing |
 | `--skipUpdateCheck` | No | Skip checking GitHub Releases on startup |
+| `-V`, `--version` / `-h`, `--help` | No | Print version or CLI usage |
 
 After a run finishes, Kiwi Guard exports mappings to both `workspace/mappings/latest.txt` and ProGuard format at `workspace/mappings/proguard.map`.
 

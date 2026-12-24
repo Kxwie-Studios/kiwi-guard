@@ -68,49 +68,41 @@ public class ControlFlowGraph {
             currentBlock.setLastInsn(insn);
             currentBlock.insns().add(insn);
 
-            switch (insn) {
-                case JumpInsnNode jmp -> {
-                    var target = get(jmp.label);
-                    currentBlock.vertex(target);
+            if (insn instanceof JumpInsnNode jmp) {
+                var target = get(jmp.label);
+                currentBlock.vertex(target);
 
-                    if(jmp.getOpcode() == Opcodes.GOTO) {
-                        currentBlock.setDefaultBlock(target);
-                        currentBlock = null;
-                        break;
-                    }
-
+                if (jmp.getOpcode() == Opcodes.GOTO) {
+                    currentBlock.setDefaultBlock(target);
+                    currentBlock = null;
+                } else {
                     var fallThru = get(flows.get(jmp));
                     currentBlock.setDefaultBlock(fallThru);
                     currentBlock.vertex(fallThru);
                     currentBlock = null;
                 }
-                case LookupSwitchInsnNode sw -> {
-                    var defaultBlock = get(sw.dflt);
-                    currentBlock.setDefaultBlock(defaultBlock);
-                    currentBlock.vertex(defaultBlock);
+            } else if (insn instanceof LookupSwitchInsnNode sw) {
+                var defaultBlock = get(sw.dflt);
+                currentBlock.setDefaultBlock(defaultBlock);
+                currentBlock.vertex(defaultBlock);
 
-                    for(var route : sw.labels) {
-                        currentBlock.vertex(get(route));
-                    }
-
-                    currentBlock = null;
+                for (var route : sw.labels) {
+                    currentBlock.vertex(get(route));
                 }
-                case TableSwitchInsnNode sw -> {
-                    var defaultBlock = get(sw.dflt);
-                    currentBlock.setDefaultBlock(defaultBlock);
-                    currentBlock.vertex(defaultBlock);
 
-                    for(var route : sw.labels) {
-                        currentBlock.vertex(get(route));
-                    }
+                currentBlock = null;
+            } else if (insn instanceof TableSwitchInsnNode sw) {
+                var defaultBlock = get(sw.dflt);
+                currentBlock.setDefaultBlock(defaultBlock);
+                currentBlock.vertex(defaultBlock);
 
-                    currentBlock = null;
+                for (var route : sw.labels) {
+                    currentBlock.vertex(get(route));
                 }
-                default -> {
-                    if(ASMUtils.isReturn(insn) || insn.getOpcode() == Opcodes.ATHROW) {
-                        currentBlock = null;
-                    }
-                }
+
+                currentBlock = null;
+            } else if (ASMUtils.isReturn(insn) || insn.getOpcode() == Opcodes.ATHROW) {
+                currentBlock = null;
             }
         }
 
@@ -196,7 +188,7 @@ public class ControlFlowGraph {
     }
 
     public Block firstBlock() {
-        return blocks.getFirst();
+        return blocks.get(0);
     }
 
     public boolean isEmpty() {

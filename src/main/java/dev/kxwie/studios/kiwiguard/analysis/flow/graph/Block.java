@@ -56,7 +56,7 @@ public class Block {
     public boolean ends() {
         if (insns.isEmpty())
             return false;
-        var insn = insns.getLast();
+        var insn = insns.get(insns.size() - 1);
         return insn.getOpcode() == Opcodes.GOTO
                 || insn.getOpcode() == Opcodes.LOOKUPSWITCH
                 || insn.getOpcode() == Opcodes.TABLESWITCH

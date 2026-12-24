@@ -57,7 +57,7 @@ final class ObfuscatorTestHarness {
                     new PrintWriter(diagnostics),
                     fileManager,
                     null,
-                    List.of("--release", "21", "-g"),
+                    List.of("--release", "17", "-g"),
                     null,
                     units
             );

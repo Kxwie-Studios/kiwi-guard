@@ -83,11 +83,13 @@ public class ConfigLoader implements Loader {
                 if(settingObj == null || settingObj.isJsonNull())
                     continue;
 
-                switch (setting.value()) {
-                    case Boolean ignored -> ((Setting<Boolean>) setting).setValue(settingObj.getAsBoolean());
-                    case String ignored -> ((Setting<String>) setting).setValue(settingObj.getAsString());
-                    case Integer ignored -> ((Setting<Integer>) setting).setValue(settingObj.getAsInt());
-                    default -> {}
+                var val = setting.value();
+                if (val instanceof Boolean) {
+                    ((Setting<Boolean>) setting).setValue(settingObj.getAsBoolean());
+                } else if (val instanceof String) {
+                    ((Setting<String>) setting).setValue(settingObj.getAsString());
+                } else if (val instanceof Integer) {
+                    ((Setting<Integer>) setting).setValue(settingObj.getAsInt());
                 }
             }
         }

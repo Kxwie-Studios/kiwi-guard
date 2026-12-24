@@ -49,7 +49,7 @@ public class ControlFlowShufflingTransformer extends Transformer {
 
                 Collections.shuffle(blocks, rng);
                 blocks.remove(firstBlock);
-                blocks.addFirst(firstBlock);
+                blocks.add(0, firstBlock);
 
                 var rebuilt = new InsnList();
                 for(var block : blocks) {

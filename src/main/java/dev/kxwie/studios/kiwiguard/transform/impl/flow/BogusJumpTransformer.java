@@ -83,7 +83,7 @@ public class BogusJumpTransformer extends Transformer {
     ) {
         var list = new InsnList();
         boolean useSalt = method.canSalt(frame);
-        int variant = rng.nextInt(4);
+        int variant = rng.nextInt(6);
 
         if (useSalt) {
             list.add(method.salt().load());
@@ -114,13 +114,32 @@ public class BogusJumpTransformer extends Transformer {
                 list.add(new InsnNode(ICONST_2));
                 list.add(new JumpInsnNode(IF_ICMPEQ, deadLabel));
             }
-            default -> {
+            case 3 -> {
                 list.add(new InsnNode(DUP));
                 list.add(new InsnNode(IMUL));
                 list.add(new InsnNode(ICONST_3));
                 list.add(new InsnNode(IAND));
                 list.add(new InsnNode(ICONST_3));
                 list.add(new JumpInsnNode(IF_ICMPEQ, deadLabel));
+            }
+            case 4 -> {
+                list.add(new InsnNode(ICONST_1));
+                list.add(new InsnNode(IOR));
+                list.add(new InsnNode(DUP));
+                list.add(new InsnNode(IMUL));
+                list.add(ASMUtils.pushInt(7));
+                list.add(new InsnNode(IAND));
+                list.add(new InsnNode(ICONST_1));
+                list.add(new JumpInsnNode(IF_ICMPNE, deadLabel));
+            }
+            default -> {
+                list.add(new InsnNode(DUP));
+                list.add(new InsnNode(ICONST_1));
+                list.add(new InsnNode(IADD));
+                list.add(new InsnNode(IXOR));
+                list.add(new InsnNode(ICONST_1));
+                list.add(new InsnNode(IAND));
+                list.add(new JumpInsnNode(IFEQ, deadLabel));
             }
         }
 
