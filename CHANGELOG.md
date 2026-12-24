@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.4.0
+
+### Added
+- **`QuiltModJsonHandler` (`quilt.mod.json`)**: remaps `quilt_loader.entrypoints` class references when classes are renamed, matching `FabricModJsonHandler`.
+- **Stacktrace Retracer CLI (`--retrace=<proguard.map> [--trace=<file>]`) & `--mapOut=<path>`**: restores original class, method, and source filenames from obfuscated crash stack traces directly from the CLI and supports custom mapping output paths.
+- **Native / JNI & Kiwi Native Auto-Protection**: `FrameworkGuard` automatically preserves classes declaring `native` methods (and `KiwiNativeLoader` classes) so JNI signatures and `Kiwi Guard -> Kiwi Native` pipelines remain intact; also excludes `@Mixin` classes from `cleanDeadCode`.
+- **State-Machine CFG Flattening & Stream-Cipher `invokedynamic` References**: `ControlFlowFlatteningTransformer` rewrites intra-group `GOTO` exits directly into state-variable transitions targeting the dispatcher, and `ReferenceObfuscationTransformer` replaces single 16-bit XOR with a 32-bit position-dependent stream cipher.
+- **Indexed $O(1)$ `Mappings` & Lazy `jrt:/` JDK Class Resolution**: replaces linear `Mappings` scans in dictionaries with indexed key/prefix sets and loads JDK runtime classes lazily on demand instead of walking all 25,000+ `jrt:/` `.class` files up front.
+
+### Fixed
+- Resized `visibleParameterAnnotations` / `invisibleParameterAnnotations` (and annotable parameter counts) inside `JMethod.allocParameter` to prevent `AnnotationFormatError` on parameter-annotated salted methods.
+- Replaced 1-hop `impactedClasses` in `MethodSaltTransformer` with transitive BFS across parents/children (fixes diamond interfaces) and reused cached caller frames.
+- Routed `DefaultIntegerDecryptor` and `DefaultIntegerInitializer` RNG through `Context.random(...)` so `--seed` builds are deterministic with `integerEncrypt` enabled.
+- Widened package-private excluded peer classes/members safely when sibling classes in the same package are moved out by `ClassRenameTransformer`.
+- Coupled `CondyStringDecryptor` to `clazz.salt()` and eliminated the unused `[Ljava/lang/Object;` cache field on `ConstantDynamic` classes; removed `.intern()` from `XorStringInitializer`; scheduled `BogusJumpTransformer` before `ArithmeticObfuscationTransformer`; removed `IGNORE_INTEGER` on `MethodParameterObfuscationTransformer`'s expected token check.
+
 ## v2.3.0
 
 ### Added

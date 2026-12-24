@@ -3,6 +3,7 @@ package dev.kxwie.studios.kiwiguard.context.resource;
 import dev.kxwie.studios.kiwiguard.context.Context;
 import dev.kxwie.studios.kiwiguard.context.resource.handled.FabricModJsonHandler;
 import dev.kxwie.studios.kiwiguard.context.resource.handled.ManifestHandler;
+import dev.kxwie.studios.kiwiguard.context.resource.handled.QuiltModJsonHandler;
 import dev.kxwie.studios.kiwiguard.context.resource.handled.ServiceProviderHandler;
 
 import java.io.IOException;
@@ -21,7 +22,8 @@ public class ResourceHandler {
 
     private final Map<String, Supplier<HandledResource>> handledResources = Map.of(
             MANIFEST_PATH, ManifestHandler::new,
-            "fabric.mod.json", FabricModJsonHandler::new
+            "fabric.mod.json", FabricModJsonHandler::new,
+            "quilt.mod.json", QuiltModJsonHandler::new
     );
 
     public ResourceHandler(Context context) {

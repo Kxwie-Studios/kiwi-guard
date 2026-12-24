@@ -26,4 +26,8 @@ public interface IStringDecryptor extends Opcodes {
 
     
     String getDescriptor();
+
+    default boolean needsCacheField() {
+        return true;
+    }
 }

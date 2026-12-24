@@ -65,9 +65,12 @@ public class MethodSaltTransformer extends Transformer {
                     continue;
 
                 var caller = ref.caller();
-                var frames = caller.frames(context);
-                if (frames == null)
-                    frames = callerFrameCache.get(caller);
+                var frames = callerFrameCache.get(caller);
+                if (frames == null) {
+                    frames = caller.frames(context);
+                    if (frames != null)
+                        callerFrameCache.put(caller, frames);
+                }
                 if (frames == null)
                     continue;
 
@@ -237,15 +240,23 @@ public class MethodSaltTransformer extends Transformer {
     }
 
     private Set<JClass> impactedClasses(Context context, JClass clazz, JMethod method) {
-        var classes = new LinkedHashSet<>(clazz.children());
+        var classes = new LinkedHashSet<JClass>();
+        var queue = new java.util.ArrayDeque<JClass>();
         classes.add(clazz);
+        queue.add(clazz);
 
-        for (var parent : clazz.tree()) {
-            if (!parent.hasMethodInTree(context, method))
-                continue;
-
-            classes.add(parent);
-            classes.addAll(parent.children());
+        while (!queue.isEmpty()) {
+            var cur = queue.poll();
+            for (var child : cur.children()) {
+                if (classes.add(child)) {
+                    queue.add(child);
+                }
+            }
+            for (var parent : cur.parents()) {
+                if (parent.hasMethodInTree(context, method) && classes.add(parent)) {
+                    queue.add(parent);
+                }
+            }
         }
 
         return classes;

@@ -349,7 +349,9 @@ public class Context {
     }
 
     public boolean hasLibClass(String internal) {
-        return libraries.containsKey(internal);
+        if (libraries.containsKey(internal))
+            return true;
+        return libraryLoader.resolveRuntimeClass(internal) != null;
     }
 
     public boolean hasJarClass(String internal) {
@@ -375,6 +377,7 @@ public class Context {
         if(clazz == null) clazz = libraries.get(name);
         if(clazz == null) clazz = excluded.get(name);
         if(clazz == null) clazz = artificials.get(name);
+        if(clazz == null) clazz = libraryLoader.resolveRuntimeClass(name);
 
         if(clazz == null)
             throw new MissingMemberException(name);

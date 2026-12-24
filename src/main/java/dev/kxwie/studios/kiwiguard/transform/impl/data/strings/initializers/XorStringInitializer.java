@@ -169,7 +169,6 @@ public class XorStringInitializer implements IStringInitializer {
                 .dup()
                 ._var(ALOAD, charsVar)
                 .method(INVOKESPECIAL, "java/lang/String", "<init>", "([C)V")
-                .method(INVOKEVIRTUAL, "java/lang/String", "intern", "()Ljava/lang/String;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 .aastore()
 
                 .label(new LabelNode())
@@ -210,13 +209,15 @@ public class XorStringInitializer implements IStringInitializer {
 
                 .label(new LabelNode())
                 ._var(ALOAD, strArrVar)
-                .field(PUTSTATIC, clazz.name(), fieldName, "[Ljava/lang/String;")
+                .field(PUTSTATIC, clazz.name(), fieldName, "[Ljava/lang/String;");
 
-                .label(new LabelNode())
-                ._var(ALOAD, strArrVar)
-                .arraylength()
-                .anewarray("java/lang/Object")
-                .field(PUTSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;");
+        if (cacheName != null) {
+            builder.label(new LabelNode())
+                    ._var(ALOAD, strArrVar)
+                    .arraylength()
+                    .anewarray("java/lang/Object")
+                    .field(PUTSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;");
+        }
 
         method.insertSafe(builder.result());
     }

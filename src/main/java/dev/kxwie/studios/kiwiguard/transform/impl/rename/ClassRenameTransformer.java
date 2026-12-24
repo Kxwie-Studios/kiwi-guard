@@ -35,11 +35,25 @@ public class ClassRenameTransformer extends Transformer {
         if (randomize.value())
             Collections.shuffle(classes, rng(context));
 
+        var pinnedPackages = computePinnedPackages(context);
+        var defaultPrefix = prefix.value().replace('.', '/');
+        var packagesWithMovedClasses = new HashSet<String>();
+        for (var clazz : classes) {
+            if (clazz.isModule() || Exclusions.RENAME_CLASS.excluded(clazz))
+                continue;
+            var basePrefix = pinnedPackages.getOrDefault(clazz.name(), defaultPrefix);
+            var origPkg = packagePrefix(clazz.name());
+            if (!origPkg.equals(basePrefix)) {
+                packagesWithMovedClasses.add(origPkg);
+            }
+        }
+
         if (widenAccess.value()) {
             for (var clazz : context.jarClasses()) {
                 if (clazz.isModule() || clazz.isAnnotatedBy(MIXIN_ANNOTATION))
                     continue;
-                if (Exclusions.RENAME_CLASS.excluded(clazz))
+                boolean excluded = Exclusions.RENAME_CLASS.excluded(clazz);
+                if (excluded && !packagesWithMovedClasses.contains(packagePrefix(clazz.name())))
                     continue;
 
                 widenToPublic(clazz);
@@ -54,15 +68,13 @@ public class ClassRenameTransformer extends Transformer {
             }
         }
 
-        var pinnedPackages = computePinnedPackages(context);
-
         for (var clazz : classes) {
             if (clazz.isModule())
                 continue;
             if (Exclusions.RENAME_CLASS.excluded(clazz))
                 continue;
 
-            var basePrefix = pinnedPackages.getOrDefault(clazz.name(), prefix.value().replace('.', '/'));
+            var basePrefix = pinnedPackages.getOrDefault(clazz.name(), defaultPrefix);
             var newClassName = context.dictionary().newClassName(basePrefix);
             Mappings.CLASS.register(clazz.name(), new Mapping(newClassName, newClassName));
             clazz.setSourceFile(newClassName + ".java");

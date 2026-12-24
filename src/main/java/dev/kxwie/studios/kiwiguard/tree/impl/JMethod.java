@@ -103,6 +103,19 @@ public class JMethod implements IAccessFlags, ISaltable<MethodSalt>, IHierarchic
         if (core.parameters != null) {
             core.parameters.add(new ParameterNode(null, org.objectweb.asm.Opcodes.ACC_SYNTHETIC));
         }
+        int newParamCount = args().length + 1;
+        if (core.visibleParameterAnnotations != null) {
+            core.visibleParameterAnnotations = Arrays.copyOf(core.visibleParameterAnnotations, newParamCount);
+            if (core.visibleAnnotableParameterCount > 0) {
+                core.visibleAnnotableParameterCount = newParamCount;
+            }
+        }
+        if (core.invisibleParameterAnnotations != null) {
+            core.invisibleParameterAnnotations = Arrays.copyOf(core.invisibleParameterAnnotations, newParamCount);
+            if (core.invisibleAnnotableParameterCount > 0) {
+                core.invisibleAnnotableParameterCount = newParamCount;
+            }
+        }
         if(signature() != null) {
             core.signature = signature().replace(")", type.getDescriptor() + ")");
         }

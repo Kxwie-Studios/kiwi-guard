@@ -214,12 +214,14 @@ public class AESStringInitializer implements IStringInitializer {
 
                 .label(afterLoop)
                 ._var(ALOAD, arrVar)
-                .field(PUTSTATIC, clazz.name(), fieldName, "[Ljava/lang/String;")
+                .field(PUTSTATIC, clazz.name(), fieldName, "[Ljava/lang/String;");
 
-                .label(new LabelNode())
-                ._var(ILOAD, lenVar)
-                .anewarray("java/lang/Object")
-                .field(PUTSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;");
+        if (cacheName != null) {
+            body.label(new LabelNode())
+                    ._var(ILOAD, lenVar)
+                    .anewarray("java/lang/Object")
+                    .field(PUTSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;");
+        }
 
         method.insertSafe(body.result());
     }

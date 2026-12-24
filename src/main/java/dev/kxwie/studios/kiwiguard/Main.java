@@ -9,12 +9,16 @@ import dev.kxwie.studios.kiwiguard.file.impl.initOrder.ClassInitOrderLoader;
 import dev.kxwie.studios.kiwiguard.file.impl.references.ReferenceLoader;
 import dev.kxwie.studios.kiwiguard.file.mapping.MappingExport;
 import dev.kxwie.studios.kiwiguard.file.mapping.ProguardMappingExport;
+import dev.kxwie.studios.kiwiguard.file.mapping.ProguardRetracer;
 import dev.kxwie.studios.kiwiguard.log.Logger;
 import dev.kxwie.studios.kiwiguard.transform.Setting;
 import dev.kxwie.studios.kiwiguard.transform.TransformerOrder;
 
+import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Set;
 
@@ -29,6 +33,9 @@ public class Main {
     private static final String referencePrefix = "--references=";
     private static final String javaPathPrefix = "--javaPath=";
     private static final String seedPrefix = "--seed=";
+    private static final String mapOutPrefix = "--mapOut=";
+    private static final String retracePrefix = "--retrace=";
+    private static final String tracePrefix = "--trace=";
     private static final String verifyFlag = "--verify";
     private static final String skipUpdateFlag = "--skipUpdateCheck";
     private static final String initFlag = "--init";
@@ -52,6 +59,7 @@ public class Main {
             Usage:
               java -jar kiwi-guard.jar --config=<file> [options]
               java -jar kiwi-guard.jar --in=<in.jar> --out=<out.jar> [--preset=standard|strong|mod] [options]
+              java -jar kiwi-guard.jar --retrace=<proguard.map> [--trace=<stacktrace.txt>]
               java -jar kiwi-guard.jar --init
 
             Options:
@@ -60,6 +68,9 @@ public class Main {
               --out=<jar>         Output JAR for direct CLI mode
               --libs=<dir>        Optional library directory for direct CLI mode
               --preset=<name>     Direct mode preset: standard (default), strong, or mod
+              --mapOut=<path>     Write ProGuard mapping to a custom file path
+              --retrace=<map>     Deobfuscate a stack trace using a ProGuard mapping file
+              --trace=<file>      Input stack trace file for --retrace (defaults to stdin)
               --init              Create default workspace/config.json and workspace/exclusions.json
               --exclusions=<file> Exclusions JSON resolved under workspace/
               --initOrder=<file>  Class init order JSON resolved under workspace/
@@ -94,6 +105,9 @@ public class Main {
         var initOrderPath = "";
         var referencePath = "";
         var javaPath = "";
+        var mapOutPath = "";
+        var retraceMapPath = "";
+        var traceFilePath = "";
         Long cliSeed = null;
         var cliVerify = false;
         var skipUpdateCheck = false;
@@ -129,6 +143,12 @@ public class Main {
                 referencePath = arg.substring(referencePrefix.length());
             } else if (arg.startsWith(javaPathPrefix)) {
                 javaPath = arg.substring(javaPathPrefix.length());
+            } else if (arg.startsWith(mapOutPrefix)) {
+                mapOutPath = arg.substring(mapOutPrefix.length());
+            } else if (arg.startsWith(retracePrefix)) {
+                retraceMapPath = arg.substring(retracePrefix.length());
+            } else if (arg.startsWith(tracePrefix)) {
+                traceFilePath = arg.substring(tracePrefix.length());
             } else if (arg.startsWith(seedPrefix)) {
                 try {
                     cliSeed = Long.parseLong(arg.substring(seedPrefix.length()));
@@ -149,6 +169,10 @@ public class Main {
 
         if (initWorkspace) {
             return scaffoldWorkspace();
+        }
+
+        if (!retraceMapPath.isEmpty()) {
+            return runRetrace(retraceMapPath, traceFilePath);
         }
 
         boolean directMode = configPath.isEmpty() && !cliIn.isEmpty() && !cliOut.isEmpty();
@@ -227,7 +251,7 @@ public class Main {
                 new ConfigWriter(context, configPath).write();
             }
             new MappingExport(context).write();
-            new ProguardMappingExport(context).write();
+            new ProguardMappingExport(context, mapOutPath.isEmpty() ? null : new File(mapOutPath)).write();
         } catch (IOException e) {
             Logger.error("An exception was thrown when saving configs: %s", e.getMessage());
             e.printStackTrace();
@@ -271,6 +295,23 @@ public class Main {
                 ((Setting<Boolean>) s).setValue(true);
                 return;
             }
+        }
+    }
+
+    private static int runRetrace(String mapPath, String tracePath) {
+        try {
+            var retracer = ProguardRetracer.load(Path.of(mapPath));
+            String input;
+            if (tracePath != null && !tracePath.isEmpty()) {
+                input = Files.readString(Path.of(tracePath), StandardCharsets.UTF_8);
+            } else {
+                input = new String(System.in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            System.out.print(retracer.retrace(input));
+            return 0;
+        } catch (IOException e) {
+            Logger.error("Retrace failed: %s", e.getMessage());
+            return 1;
         }
     }
 

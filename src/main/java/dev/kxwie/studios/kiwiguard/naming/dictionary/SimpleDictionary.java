@@ -141,7 +141,7 @@ public class SimpleDictionary implements IDictionary {
     private boolean isMappedMethod(JClass clazz, String name) {
         for(var member : clazz.tree()) {
             var mappedName = "%s.%s(".formatted(member.name(), name);
-            if(Mappings.METHOD.getMappings().values().stream().anyMatch(e -> e.key().startsWith(mappedName)))
+            if(Mappings.METHOD.containsNewPrefix(mappedName))
                 return true;
 
             if(member.methods().stream().anyMatch(e -> e.name().equals(name)))
@@ -149,7 +149,7 @@ public class SimpleDictionary implements IDictionary {
         }
 
         var mappedName = "%s.%s(".formatted(clazz.name(), name);
-        if(Mappings.METHOD.getMappings().values().stream().anyMatch(e -> e.key().startsWith(mappedName)))
+        if(Mappings.METHOD.containsNewPrefix(mappedName))
             return true;
 
         return clazz.methods().stream().anyMatch(e -> e.name().equals(name));
@@ -158,7 +158,7 @@ public class SimpleDictionary implements IDictionary {
     private boolean isMappedField(JClass clazz, String name) {
         for(var member : clazz.tree()) {
             var mappedName = "%s.%s ".formatted(member.name(), name);
-            if(Mappings.FIELD.getMappings().values().stream().anyMatch(e -> e.key().startsWith(mappedName)))
+            if(Mappings.FIELD.containsNewPrefix(mappedName))
                 return true;
 
             if(member.fields().stream().anyMatch(e -> e.name().equals(name)))
@@ -166,7 +166,7 @@ public class SimpleDictionary implements IDictionary {
         }
 
         var mappedName = "%s.%s ".formatted(clazz.name(), name);
-        if(Mappings.FIELD.getMappings().values().stream().anyMatch(e -> e.key().startsWith(mappedName)))
+        if(Mappings.FIELD.containsNewPrefix(mappedName))
             return true;
 
         return clazz.fields().stream().anyMatch(e -> e.name().equals(name));

@@ -110,67 +110,64 @@ public class ReferenceObfuscationClassGenerator implements IClassGen {
 
     private void createDecryptor(JClass clazz, String name) {
         var method = clazz.createMethod(ACC_STATIC, name, "(II)Ljava/lang/String;");
-        
+
         var idxVar = method.allocVar(Type.INT_TYPE);
         var keyVar = method.allocVar(Type.INT_TYPE);
+        var charsVar = method.allocVar();
+        var iVar = method.allocVar(Type.INT_TYPE);
 
-        var sb = method.allocVar();
-
-        
         var loop = new LabelNode();
         var afterLoop = new LabelNode();
-        var builder = new InsnBuilder(method.insns())
+        new InsnBuilder(method.insns())
                 .label(new LabelNode())
-                .type(NEW, "java/lang/StringBuilder")
-                .dup()
                 .field(GETSTATIC, clazz.name(), refField.name(), refField.desc())
                 ._var(ILOAD, idxVar)
                 .aaload()
-                .method(INVOKESPECIAL, "java/lang/StringBuilder", "<init>", "(Ljava/lang/String;)V")
-                ._var(ASTORE, sb)
-
-                ._var(ALOAD, sb)
-                .method(INVOKEVIRTUAL, "java/lang/StringBuilder", "length", "()I")
-                .jump(IFLE, afterLoop)
+                .method(INVOKEVIRTUAL, "java/lang/String", "toCharArray", "()[C")
+                ._var(ASTORE, charsVar)
 
                 ._int(0)
+                ._var(ISTORE, iVar)
+
+                ._var(ALOAD, charsVar)
+                .arraylength()
+                .jump(IFLE, afterLoop)
 
                 .label(loop)
-                ._var(ALOAD, sb)
-                .swap()
-                .dup_x1()
-                .method(INVOKEVIRTUAL, "java/lang/StringBuilder", "charAt", "(I)C")
+                ._var(ALOAD, charsVar)
+                ._var(ILOAD, iVar)
+                .dup2()
+                .caload()
+
+                ._var(ILOAD, keyVar)
+                ._var(ILOAD, iVar)
+                ._int(1)
+                .iadd()
+                .imul()
                 ._var(ILOAD, keyVar)
                 ._int(16)
                 .iushr()
                 .ixor()
+                ._var(ILOAD, iVar)
+                ._int(0x45D9)
+                .imul()
+                .ixor()
+                .ixor()
+                .i2c()
+                .castore()
 
-                ._var(ALOAD, sb) 
-                .dup2_x1()
-                .pop2() 
-                .dup_x2().pop() 
-                .dup_x2().pop() 
-                .swap() 
-                .dup_x2()
-                .swap()
-                .method(INVOKEVIRTUAL, "java/lang/StringBuilder", "setCharAt", "(IC)V")
-
-                .label(new LabelNode())
-                ._int(1)
-                .iadd()
-                .dup() 
-
-                ._var(ALOAD, sb)
-                .method(INVOKEVIRTUAL, "java/lang/StringBuilder", "length", "()I")
+                .iinc(iVar, 1)
+                ._var(ILOAD, iVar)
+                ._var(ALOAD, charsVar)
+                .arraylength()
                 .jump(IF_ICMPLT, loop)
 
-                .pop()
                 .label(afterLoop)
-                ._var(ALOAD, sb)
-                .method(INVOKEVIRTUAL, "java/lang/StringBuilder", "toString", "()Ljava/lang/String;")
+                .type(NEW, "java/lang/String")
+                .dup()
+                ._var(ALOAD, charsVar)
+                .method(INVOKESPECIAL, "java/lang/String", "<init>", "([C)V")
                 ._areturn();
-
-
     }
 
     private void createOuterInvoker(Context context, JClass clazz, String midInvokeName) {

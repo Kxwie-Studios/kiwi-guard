@@ -48,12 +48,12 @@ public final class TransformerOrder {
             IntegerEncryptTransformer::new,
             NumberObfuscationTransformer::new,
             StringEncryptTransformer::new,
+            BogusJumpTransformer::new,
             ArithmeticObfuscationTransformer::new,
 
             SwitchObfuscationTransformer::new,
             ControlFlowFlatteningTransformer::new,
             ControlFlowShufflingTransformer::new,
-            BogusJumpTransformer::new,
             ExceptionFlowTransformer::new,
             DeadCodeCleanTransformer::new,
             ReferenceObfuscationTransformer::new,

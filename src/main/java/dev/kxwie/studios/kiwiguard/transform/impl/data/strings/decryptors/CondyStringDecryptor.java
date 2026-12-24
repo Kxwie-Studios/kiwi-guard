@@ -101,8 +101,12 @@ public class CondyStringDecryptor implements IStringDecryptor {
                 ._const(16)
                 .ishr()
                 ._const(traceXor)
-                .ixor()
-                ._var(ISTORE, hashVar)
+                .ixor();
+
+        if (clazz.hasSalt()) {
+            body.add(clazz.salt().load()).ixor();
+        }
+        body._var(ISTORE, hashVar)
 
                 ._int(0)
                 ._var(ISTORE, iVar)
@@ -151,6 +155,9 @@ public class CondyStringDecryptor implements IStringDecryptor {
         var callerClass = owner.name().replace('/', '.');
         var callSiteName = randomName(rng);
         var traceKey = ((callerClass.hashCode() ^ callSiteName.hashCode()) >> 16) ^ traceXor;
+        if (owner.hasSalt()) {
+            traceKey ^= owner.salt().value();
+        }
         var keyArg = rng.nextInt();
         var keyShift = keyArg >> 16;
 
@@ -188,5 +195,10 @@ public class CondyStringDecryptor implements IStringDecryptor {
     @Override
     public String getDescriptor() {
         return BSM_DESC;
+    }
+
+    @Override
+    public boolean needsCacheField() {
+        return false;
     }
 }

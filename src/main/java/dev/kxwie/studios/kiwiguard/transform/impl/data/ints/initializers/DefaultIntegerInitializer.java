@@ -17,7 +17,7 @@ public class DefaultIntegerInitializer implements IIntegerInitializer {
     @Override
     public void generate(Context context, JClass clazz, String fieldName, List<Integer> numbers) {
         var clinit = clazz.findOrCreateClinit();
-        var key = random.nextInt();
+        var key = context.random("int-init:" + clazz.originalName()).nextInt();
         var theStr = new StringBuilder();
 
         for(var num : numbers) {

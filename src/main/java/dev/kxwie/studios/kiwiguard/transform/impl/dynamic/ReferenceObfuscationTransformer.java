@@ -116,7 +116,7 @@ public class ReferenceObfuscationTransformer extends Transformer {
                             if ((Type.getArgumentsAndReturnSizes(indyDesc) >> 2) > 250 || Type.getArgumentTypes(indyDesc).length > 245)
                                 continue;
 
-                            var decKey = rng.nextInt() >> 16;
+                            var decKey = rng.nextInt();
                             var idx = add(call.owner, call.name, call.desc, decKey);
 
                             var handle = new Handle(H_INVOKESTATIC, refClass.name(), gen.outerInvoker.name(), gen.outerInvoker.desc(), false);
@@ -137,10 +137,10 @@ public class ReferenceObfuscationTransformer extends Transformer {
                                 list.add(method.salt().load());
                                 list.add(context.properties().add(ASMUtils.pushInt(mask), Property.IGNORE_INTEGER));
                                 list.add(new InsnNode(IAND));
-                                list.add(context.properties().add(ASMUtils.pushInt(masked ^ (decKey << 16)), Property.IGNORE_INTEGER));
+                                list.add(context.properties().add(ASMUtils.pushInt(masked ^ decKey), Property.IGNORE_INTEGER));
                                 list.add(new InsnNode(IXOR));
                             } else {
-                                list.add(context.properties().add(ASMUtils.pushInt((decKey << 16) | rng.nextInt(Short.MAX_VALUE)), Property.IGNORE_INTEGER));
+                                list.add(context.properties().add(ASMUtils.pushInt(decKey), Property.IGNORE_INTEGER));
                             }
                             list.add(indy);
 
@@ -192,7 +192,7 @@ public class ReferenceObfuscationTransformer extends Transformer {
                                 bsmDesc.append(field.desc).append("II)V");
                             }
 
-                            var decKey = method.canSalt(frames.get(insn)) ? method.salt().value() >> 16 : rng.nextInt() >> 16;
+                            var decKey = rng.nextInt();
                             var idx = add(field.owner, field.name, "()" + field.desc, decKey);
                             var handle = new Handle(H_INVOKESTATIC, refClass.name(), gen.outerInvoker.name(), gen.outerInvoker.desc(), false);
 
@@ -212,10 +212,10 @@ public class ReferenceObfuscationTransformer extends Transformer {
                                 list.add(method.salt().load());
                                 list.add(context.properties().add(ASMUtils.pushInt(mask), Property.IGNORE_INTEGER));
                                 list.add(new InsnNode(IAND));
-                                list.add(context.properties().add(ASMUtils.pushInt(masked ^ (decKey << 16)), Property.IGNORE_INTEGER));
+                                list.add(context.properties().add(ASMUtils.pushInt(masked ^ decKey), Property.IGNORE_INTEGER));
                                 list.add(new InsnNode(IXOR));
                             } else {
-                                list.add(context.properties().add(ASMUtils.pushInt((decKey << 16) | rng.nextInt(Short.MAX_VALUE)), Property.IGNORE_INTEGER));
+                                list.add(context.properties().add(ASMUtils.pushInt(decKey), Property.IGNORE_INTEGER));
                             }
                             list.add(indy);
 
@@ -239,8 +239,7 @@ public class ReferenceObfuscationTransformer extends Transformer {
     
     private int add(String owner, String name, String desc, int decKey) {
         owner = owner.replace('/', '.');
-        var token = owner + "\u001F" + name + "\u001F" + desc;
-        token = CryptUtils.xor(token, decKey, 0);
+        var token = streamEncrypt(owner + "\u001F" + name + "\u001F" + desc, decKey);
 
         if(references.contains(token)) {
             return references.indexOf(token);
@@ -249,6 +248,15 @@ public class ReferenceObfuscationTransformer extends Transformer {
             references.add(token);
             return idx;
         }
+    }
+
+    private static String streamEncrypt(String input, int key) {
+        var chars = input.toCharArray();
+        for (int i = 0; i < chars.length; i++) {
+            int k = ((key * (i + 1)) ^ (key >>> 16) ^ (i * 0x45D9)) & 0xFFFF;
+            chars[i] = (char) (chars[i] ^ k);
+        }
+        return new String(chars);
     }
 
     private static boolean isCallerSensitive(MethodInsnNode call) {

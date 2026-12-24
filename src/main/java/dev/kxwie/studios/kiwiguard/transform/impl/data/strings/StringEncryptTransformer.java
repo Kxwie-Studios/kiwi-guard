@@ -138,8 +138,11 @@ public class StringEncryptTransformer extends Transformer {
             int access = (clazz.isInterface() ? ACC_PUBLIC : ACC_PRIVATE) | ACC_STATIC | ACC_FINAL;
             clazz.createField(access, fieldName, "[Ljava/lang/String;");
 
-            var cacheName = context.dictionary().newFieldName(clazz, "[Ljava/lang/Object;");
-            clazz.createField(access, cacheName, "[Ljava/lang/Object;");
+            String cacheName = null;
+            if (decryptor.needsCacheField()) {
+                cacheName = context.dictionary().newFieldName(clazz, "[Ljava/lang/Object;");
+                clazz.createField(access, cacheName, "[Ljava/lang/Object;");
+            }
 
             initializer.generate(context, clazz, fieldName, cacheName, strings);
             decryptor.generate(context, clazz, fieldName, cacheName);

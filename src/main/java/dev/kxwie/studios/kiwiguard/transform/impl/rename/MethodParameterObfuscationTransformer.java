@@ -74,7 +74,7 @@ public class MethodParameterObfuscationTransformer extends Transformer {
                     var okLabel = new LabelNode();
                     var guard = new InsnList();
                     guard.add(new VarInsnNode(ILOAD, paramLocal));
-                    guard.add(context.properties().add(ASMUtils.pushInt(expectedVal), Property.IGNORE_INTEGER));
+                    guard.add(ASMUtils.pushInt(expectedVal));
                     guard.add(new InsnNode(IXOR));
                     guard.add(new JumpInsnNode(IFEQ, okLabel));
                     guard.add(new TypeInsnNode(NEW, "java/lang/IllegalStateException"));

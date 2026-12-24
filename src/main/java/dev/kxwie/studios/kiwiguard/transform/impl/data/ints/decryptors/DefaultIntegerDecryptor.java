@@ -16,13 +16,20 @@ import org.objectweb.asm.tree.MethodInsnNode;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 
 public class DefaultIntegerDecryptor implements IIntegerDecryptor {
     private String name;
+    private final Random rng;
     private final int idxXor;
 
     public DefaultIntegerDecryptor() {
-        this.idxXor = random.nextInt();
+        this(random);
+    }
+
+    public DefaultIntegerDecryptor(Random rng) {
+        this.rng = rng;
+        this.idxXor = rng.nextInt();
     }
 
     @Override
@@ -67,7 +74,7 @@ public class DefaultIntegerDecryptor implements IIntegerDecryptor {
     @Override
     public InsnList addAndCall(Context context, JMethod method, AbstractInsnNode callSite, Map<AbstractInsnNode, SimpleFrame> frames, List<Integer> numbers, int num) {
         
-        var key = random.nextInt();
+        var key = rng.nextInt();
         int idxValue = numbers.size() ^ idxXor;
         num = ASMUtils.getInt(callSite) ^ key ^ idxValue;
         numbers.add(num);

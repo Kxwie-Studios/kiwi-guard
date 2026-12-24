@@ -130,7 +130,7 @@ public class AggressiveDictionary implements IDictionary {
     private boolean isFieldMapped(JClass owner, String name, String desc) {
         for(var member : owner.tree()) {
             var mappedName = "%s.%s %s".formatted(member.name(), name, desc);
-            if(Mappings.FIELD.getMappings().values().stream().anyMatch(e -> e.key().equals(mappedName)))
+            if(Mappings.FIELD.containsNew(mappedName))
                 return true;
 
             if(member.fields().stream().anyMatch(e -> e.name().equals(name) && e.desc().equals(desc)))
@@ -138,7 +138,7 @@ public class AggressiveDictionary implements IDictionary {
         }
 
         var mappedName = "%s.%s %s".formatted(owner.name(), name, desc);
-        if(Mappings.FIELD.getMappings().values().stream().anyMatch(e -> e.key().equals(mappedName)))
+        if(Mappings.FIELD.containsNew(mappedName))
             return true;
 
         return owner.fields().stream().anyMatch(e -> e.name().equals(name) && e.desc().equals(desc));
@@ -147,7 +147,7 @@ public class AggressiveDictionary implements IDictionary {
     private boolean isMethodMapped(JClass owner, String name, String desc) {
         for(var member : owner.tree()) {
             var mappedName = "%s.%s%s".formatted(member.name(), name, desc);
-            if(Mappings.METHOD.getMappings().values().stream().anyMatch(e -> e.key().equals(mappedName)))
+            if(Mappings.METHOD.containsNew(mappedName))
                 return true;
 
             if(member.methods().stream().anyMatch(e -> e.name().equals(name) && e.desc().equals(desc)))
@@ -155,7 +155,7 @@ public class AggressiveDictionary implements IDictionary {
         }
 
         var mappedName = "%s.%s%s".formatted(owner.name(), name, desc);
-        if(Mappings.METHOD.getMappings().values().stream().anyMatch(e -> e.key().equals(mappedName)))
+        if(Mappings.METHOD.containsNew(mappedName))
             return true;
 
         return owner.methods().stream().anyMatch(e -> e.name().equals(name) && e.desc().equals(desc));

@@ -64,7 +64,19 @@
       "enabled": true,
       "translateConcat": true,
       "minLength": 2,
-      "mode": "mixed"
+      "mode": "mixed",
+      "useCondy": true
+    },
+    "obfuscateArithmetic": {
+      "enabled": true,
+      "density": 2,
+      "longs": true,
+      "nested": true,
+      "iinc": true
+    },
+    "obfuscateSwitches": {
+      "enabled": true,
+      "decoys": 2
     },
     "controlFlowFlatten": {
       "enabled": true,

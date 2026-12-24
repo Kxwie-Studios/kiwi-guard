@@ -37,7 +37,7 @@ public class IntegerEncryptTransformer extends Transformer {
                 continue;
 
             var initializer = initializers.get(rng.nextInt(initializers.size())).get();
-            var decryptor = decryptors.get(rng.nextInt(decryptors.size())).get();
+            var decryptor = new DefaultIntegerDecryptor(context.random("int-dec:" + clazz.originalName()));
 
             var numbers = new ArrayList<Integer>();
             var decryptorName = context.dictionary().newMethodName(clazz, decryptor.getDescriptor());

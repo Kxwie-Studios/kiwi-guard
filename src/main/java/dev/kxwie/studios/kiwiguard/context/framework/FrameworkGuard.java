@@ -118,12 +118,32 @@ public final class FrameworkGuard {
                 continue;
             }
 
+            if (clazz.originalName().startsWith("dev/kxwie/studios/kiwinative/loader/")) {
+                protectMixinPattern(clazz.originalName());
+                protectedClasses++;
+                continue;
+            }
+
             for (var ann : MOD_CLASS_ANNOTATIONS) {
                 if (clazz.isAnnotatedBy(ann)) {
                     Exclusions.TRIM.addClass(clazz.originalName());
                     protectedClasses++;
                     break;
                 }
+            }
+
+            boolean hasNativeMethod = false;
+            for (var method : clazz.methods()) {
+                if (method.isNative()) {
+                    hasNativeMethod = true;
+                    protectMethodSignature(clazz.originalName() + "." + method.simpleOriginalName());
+                    protectedMembers++;
+                }
+            }
+            if (hasNativeMethod) {
+                Exclusions.TRIM.addClass(clazz.originalName());
+                Exclusions.RENAME_CLASS.addClass(clazz.originalName());
+                protectedClasses++;
             }
 
             for (var field : clazz.fields()) {
@@ -420,6 +440,7 @@ public final class FrameworkGuard {
         Exclusions.FLOW_SHUFFLE.addClass(pattern);
         Exclusions.BOGUS_JUMP.addClass(pattern);
         Exclusions.EXCEPTION_FLOW.addClass(pattern);
+        Exclusions.CLEAN_DEAD_CODE.addClass(pattern);
         Exclusions.STRIP_METADATA.addClass(pattern);
     }
 

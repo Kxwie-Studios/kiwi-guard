@@ -5,6 +5,7 @@ import dev.kxwie.studios.kiwiguard.file.Writer;
 import dev.kxwie.studios.kiwiguard.log.Logger;
 import org.objectweb.asm.Type;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Comparator;
@@ -12,14 +13,20 @@ import java.util.stream.Collectors;
 
 public class ProguardMappingExport implements Writer {
     private final Context context;
+    private final File customOut;
 
     public ProguardMappingExport(Context context) {
+        this(context, null);
+    }
+
+    public ProguardMappingExport(Context context, File customOut) {
         this.context = context;
+        this.customOut = customOut;
     }
 
     @Override
     public void write() throws IOException {
-        var file = Context.getFromWorkspace("mappings/proguard.map");
+        var file = customOut != null ? customOut : Context.getFromWorkspace("mappings/proguard.map");
         if (file.getParentFile() != null && !file.getParentFile().exists() && !file.getParentFile().mkdirs()) {
             Logger.error("Couldn't create mappings folder");
             return;

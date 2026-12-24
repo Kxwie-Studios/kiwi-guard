@@ -12,8 +12,9 @@ import java.net.URI;
 import java.nio.file.*;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.zip.ZipEntry;
@@ -24,6 +25,8 @@ public class LibraryLoader {
     private static final Predicate<File> filter = f -> f.getName().endsWith(".jar") || f.getName().endsWith(".jmod");
     private final Context context;
     private String javaPath;
+    private boolean lazyRuntimeEnabled;
+    private final Set<String> runtimeMisses = new HashSet<>();
 
     public LibraryLoader(Context context, String javaPath) {
         this.context = context;
@@ -95,22 +98,56 @@ public class LibraryLoader {
     }
 
     private void loadJavaClasspath() {
-        Logger.info("Loading runtime java classpath...");
+        this.lazyRuntimeEnabled = true;
+        this.runtimeMisses.clear();
+        Logger.info("Enabled lazy runtime JDK class resolution (jrt:/).");
+    }
+
+    public JClass resolveRuntimeClass(String internalName) {
+        if (!lazyRuntimeEnabled || internalName == null || internalName.isEmpty() || internalName.startsWith("["))
+            return null;
+        if (runtimeMisses.contains(internalName))
+            return null;
+
+        var resource = internalName + ".class";
+        try (var in = ClassLoader.getPlatformClassLoader().getResourceAsStream(resource)) {
+            if (in != null) {
+                var node = new JClass(ClassUtils.readAsDependency(in));
+                node.setLibrary();
+                context.addLibrary(node);
+                return node;
+            }
+        } catch (IOException ignored) {
+        }
+
         try {
             var fs = getJRTFS();
-            try (var stream = Files.walk(fs.getPath("/modules"))) {
-                stream.filter(path -> path.toString().endsWith(".class")).forEach(path -> {
-                    try (var in = Files.newInputStream(path)) {
-                        var node = new JClass(ClassUtils.readAsDependency(in));
-                        node.setLibrary();
-                        context.addLibrary(node);
-                    } catch (IOException ignored) {
+            var packages = fs.getPath("/packages");
+            int slash = internalName.lastIndexOf('/');
+            if (slash > 0) {
+                var pkg = internalName.substring(0, slash).replace('/', '.');
+                var pkgDir = packages.resolve(pkg);
+                if (Files.isDirectory(pkgDir)) {
+                    try (var mods = Files.list(pkgDir)) {
+                        for (var modLink : mods.toList()) {
+                            var candidate = fs.getPath("/modules", modLink.getFileName().toString(), resource);
+                            if (Files.isRegularFile(candidate)) {
+                                try (var in = Files.newInputStream(candidate)) {
+                                    var node = new JClass(ClassUtils.readAsDependency(in));
+                                    node.setLibrary();
+                                    context.addLibrary(node);
+                                    return node;
+                                }
+                            }
+                        }
                     }
-                });
+                }
             }
-        } catch (IOException e) {
-            Logger.warn("Failed to load runtime java classpath: %s", e.getMessage());
+        } catch (IOException ignored) {
         }
+
+        runtimeMisses.add(internalName);
+        return null;
     }
 
     public void parseJar(File path) {

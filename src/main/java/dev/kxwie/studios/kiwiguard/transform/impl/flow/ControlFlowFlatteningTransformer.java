@@ -89,6 +89,8 @@ public class ControlFlowFlatteningTransformer extends Transformer {
 
                     var dispatcher = new LabelNode();
                     var cases = new HashMap<LabelNode, Integer>();
+                    var labelToKey = new HashMap<LabelNode, Integer>();
+                    var labelToRawSaltKey = new HashMap<LabelNode, Integer>();
                     boolean saltUsable = useSalt.value()
                             && method.hasSalt()
                             && hasEnoughSaltEntropy(method.salt().value(), group.size());
@@ -106,6 +108,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
                             list.add(context.properties().add(ASMUtils.pushInt(rawKey), Property.IGNORE_INTEGER));
                             list.add(new InsnNode(IAND));
                             key = saltValue & rawKey;
+                            labelToRawSaltKey.put(block.label(), rawKey);
                         } else {
                             key = uniqueInt(cases, -1, rng);
                             list.add(context.properties().add(ASMUtils.pushInt(key), Property.IGNORE_INTEGER));
@@ -116,7 +119,26 @@ public class ControlFlowFlatteningTransformer extends Transformer {
                         list.add(lbl);
 
                         cases.put(lbl, key);
+                        labelToKey.put(block.label(), key);
                         method.insns().insert(block.label(), list);
+                    }
+
+                    for (var block : group) {
+                        var tail = block.lastInsn();
+                        if (tail instanceof JumpInsnNode jump && jump.getOpcode() == GOTO && labelToKey.containsKey(jump.label)) {
+                            var targetLbl = jump.label;
+                            var route = new InsnList();
+                            if (saltUsable && method.canSalt(block) && labelToRawSaltKey.containsKey(targetLbl)) {
+                                route.add(method.salt().load());
+                                route.add(context.properties().add(ASMUtils.pushInt(labelToRawSaltKey.get(targetLbl)), Property.IGNORE_INTEGER));
+                                route.add(new InsnNode(IAND));
+                            } else {
+                                route.add(context.properties().add(ASMUtils.pushInt(labelToKey.get(targetLbl)), Property.IGNORE_INTEGER));
+                            }
+                            route.add(new VarInsnNode(ISTORE, flattenerLocal));
+                            jump.label = dispatcher;
+                            method.insns().insertBefore(jump, route);
+                        }
                     }
 
                     var list = new InsnList();
