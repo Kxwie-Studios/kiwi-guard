@@ -51,6 +51,9 @@ public class IntegerEncryptTransformer extends Transformer {
                 if(method.properties().has(Property.INTEGER_DECRYPTOR, Property.STRING_DECRYPTOR))
                     continue;
 
+                if(method.insns().size() > 6000)
+                    continue;
+
                 var frames = method.frames(context);
                 if (frames == null)
                     continue;
@@ -65,7 +68,7 @@ public class IntegerEncryptTransformer extends Transformer {
                     if(context.properties().get(insn).has(Property.IGNORE_INTEGER))
                         continue;
 
-                    if(numbers.size() >= 7500)
+                    if(numbers.size() >= 4000)
                         break;
 
                     var num = ASMUtils.getInt(insn);

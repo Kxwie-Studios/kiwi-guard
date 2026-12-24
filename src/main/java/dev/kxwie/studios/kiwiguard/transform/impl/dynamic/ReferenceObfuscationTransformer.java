@@ -4,7 +4,9 @@ import dev.kxwie.studios.kiwiguard.classgen.impl.ReferenceObfuscationClassGenera
 import dev.kxwie.studios.kiwiguard.context.Context;
 import dev.kxwie.studios.kiwiguard.exclude.Exclusions;
 import dev.kxwie.studios.kiwiguard.property.Property;
+import dev.kxwie.studios.kiwiguard.transform.Setting;
 import dev.kxwie.studios.kiwiguard.transform.Transformer;
+import dev.kxwie.studios.kiwiguard.tree.impl.JClass;
 import dev.kxwie.studios.kiwiguard.utils.ASMUtils;
 import dev.kxwie.studios.kiwiguard.utils.CryptUtils;
 import org.objectweb.asm.Handle;
@@ -38,6 +40,7 @@ public class ReferenceObfuscationTransformer extends Transformer {
             "java/lang/reflect/Constructor"
     );
 
+    private final Setting<Boolean> autoTargetInternal = setting("autoTargetInternal", false);
     private final List<String> references = new ArrayList<>();
 
     public ReferenceObfuscationTransformer() {
@@ -90,7 +93,7 @@ public class ReferenceObfuscationTransformer extends Transformer {
                             if(POLYMORPHIC_OWNERS.contains(call.owner) || isCallerSensitive(call))
                                 continue;
 
-                            if(!context.referenceManager().canObfuscate(call))
+                            if(!canObfuscateMethod(context, call))
                                 continue;
 
                             if(context.properties().get(call).has(Property.IGNORE_REF_OBFUSCATION))
@@ -110,7 +113,7 @@ public class ReferenceObfuscationTransformer extends Transformer {
 
                             var desc = call.getOpcode() == INVOKESTATIC ? call.desc : call.desc.replace("(", "(Ljava/lang/Object;");
                             var indyDesc = desc.replace(")", "II)");
-                            if ((Type.getArgumentsAndReturnSizes(indyDesc) >> 2) > 255)
+                            if ((Type.getArgumentsAndReturnSizes(indyDesc) >> 2) > 250 || Type.getArgumentTypes(indyDesc).length > 245)
                                 continue;
 
                             var decKey = rng.nextInt() >> 16;
@@ -145,7 +148,7 @@ public class ReferenceObfuscationTransformer extends Transformer {
                             method.insns().remove(call);
                             markChange();
                         } else if (insn instanceof FieldInsnNode field) {
-                            if(!context.referenceManager().canObfuscate(field))
+                            if(!canObfuscateField(context, field))
                                 continue;
 
                             if(context.properties().get(field).has(Property.IGNORE_REF_OBFUSCATION))
@@ -166,10 +169,8 @@ public class ReferenceObfuscationTransformer extends Transformer {
                                 if(fieldRef == null)
                                     continue;
 
-                                if(owner.isLibField(fieldRef) || owner.isInterface() || owner.isRecord())
+                                if(owner.isLibField(fieldRef) || owner.isInterface() || owner.isRecord() || fieldRef.isFinal())
                                     continue;
-
-                                fieldRef.removeAccessFlags(ACC_FINAL);
                             }
 
                             char callSiteChar;
@@ -257,7 +258,28 @@ public class ReferenceObfuscationTransformer extends Transformer {
                 && ("load".equals(call.name) || "loadLibrary".equals(call.name) || "getSecurityManager".equals(call.name));
     }
 
-    private static boolean isUnsafeVirtualOrPrivate(Context context, dev.kxwie.studios.kiwiguard.tree.impl.JClass caller, MethodInsnNode call) {
+    private boolean canObfuscateMethod(Context context, MethodInsnNode call) {
+        if (!context.referenceManager().references().isEmpty()) {
+            return context.referenceManager().canObfuscate(call);
+        }
+        return autoTargetInternal.value() && isInternalTarget(context, call.owner);
+    }
+
+    private boolean canObfuscateField(Context context, FieldInsnNode field) {
+        if (!context.referenceManager().references().isEmpty()) {
+            return context.referenceManager().canObfuscate(field);
+        }
+        return autoTargetInternal.value() && isInternalTarget(context, field.owner);
+    }
+
+    private static boolean isInternalTarget(Context context, String ownerName) {
+        if (!context.hasJarClass(ownerName))
+            return false;
+        var owner = context.forName(ownerName);
+        return !owner.isLibrary() && !owner.isModule() && !owner.isEnum() && !Exclusions.REFERENCE_OBFUSCATE.excluded(owner);
+    }
+
+    private static boolean isUnsafeVirtualOrPrivate(Context context, JClass caller, MethodInsnNode call) {
         if (!context.hasClass(call.owner))
             return false;
         var owner = context.forName(call.owner);
@@ -266,19 +288,21 @@ public class ReferenceObfuscationTransformer extends Transformer {
             return false;
         if (target.isPrivate())
             return true;
-        return target.isProtected() && !caller.name().equals(owner.name());
+        var declaring = target.owner().name();
+        return target.isProtected() && !caller.name().equals(declaring);
     }
 
-    private static boolean isPrivateCrossClassField(Context context, dev.kxwie.studios.kiwiguard.tree.impl.JClass caller, FieldInsnNode field) {
+    private static boolean isPrivateCrossClassField(Context context, JClass caller, FieldInsnNode field) {
         if (!context.hasClass(field.owner))
             return false;
         var owner = context.forName(field.owner);
         var target = owner.findFieldFull(context, field.name, field.desc);
         if (target == null)
             return false;
-        if (target.isPrivate() && !caller.name().equals(owner.name()))
+        var declaring = target.owner().name();
+        if (target.isPrivate() && !caller.name().equals(declaring))
             return true;
-        return target.isProtected() && !caller.name().equals(owner.name());
+        return target.isProtected() && !caller.name().equals(declaring);
     }
 
     private char[] getChars(Random rng) {

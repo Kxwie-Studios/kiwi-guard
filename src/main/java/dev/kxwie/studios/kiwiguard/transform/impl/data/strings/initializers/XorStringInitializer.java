@@ -16,13 +16,13 @@ import java.util.List;
 public class XorStringInitializer implements IStringInitializer {
     @Override
     public void generate(Context context, JClass clazz, String fieldName, String cacheName, List<String> strings) {
-        
-        var keys = CryptUtils.generateKeys(random, random.nextInt(5, 7), 127);
-        var key = random.nextInt(Short.MAX_VALUE);
+        var rng = context.random("xor-str:" + clazz.originalName());
+        var keys = CryptUtils.generateKeys(rng, rng.nextInt(5, 7), 127);
+        var key = rng.nextInt(Short.MAX_VALUE);
 
         var strBuilder = new StringBuilder();
         var lengthStr = new StringBuilder();
-        var twice = random.nextBoolean();
+        var twice = rng.nextBoolean();
 
         for(var str : strings) {
             var enc = CryptUtils.xor(str, twice ? key : 0, keys, keys[0]);

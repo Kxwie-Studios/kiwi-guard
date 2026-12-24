@@ -105,7 +105,7 @@ public class MethodRenameTransformer extends Transformer {
                 return Mappings.METHOD.retrieve(id).value();
         }
 
-        return context.dictionary().newMethodName(prefix.value(), clazz, method.desc());
+        return context.dictionary().newMethodName(prefix.value(), impactedClasses, method.desc());
     }
 
     private boolean isRecordAccessor(JClass owner, JMethod method) {

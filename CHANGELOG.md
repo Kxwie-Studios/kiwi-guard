@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.3.0
+
+### Added
+- **`ConstantDynamic` string loading (`CondyStringDecryptor`)**: Java 11+ classes can now load encrypted strings via `CONSTANT_Dynamic` (`mode: "condy"` or enabled by default in `"mixed"` via `useCondy: true`), binding decryption to `MethodHandles.Lookup.lookupClass()` and per-callsite names with native JVM caching.
+- **Switch bijection pass (`SwitchObfuscationTransformer` / `obfuscateSwitches`)**: rewrites `TABLESWITCH` and `LOOKUPSWITCH` dispatchers into salt-coupled bijective `(v * oddMul) ^ mask` `LOOKUPSWITCH` tables with decoy trampolines.
+- **Nested & affine MBA rewriting**: `ArithmeticObfuscationTransformer` adds 32-bit modular-inverse affine wrappers, 2-level nested identities, opaque-zero mixing, 3-variant `LXOR`/`LOR`/`LAND`, and `IINC` MBA expansion.
+- **Diverging live-local opaque predicates**: `BogusJumpTransformer` seeds predicates from live `int` locals when unsalted and terminates unreachable dead branches with `IllegalStateException` traps instead of immediately merging back into the real block.
+- **Active parameter binding**: `MethodParameterObfuscationTransformer` binds appended `int` parameters to salt-derived per-method tokens verified on entry instead of passing dead `ICONST_0`.
+- **Auto-internal `referenceObfuscate` in `--preset=strong`**: added `autoTargetInternal` setting (enabled automatically in `--preset=strong`) and enabled `classSalting` + `obfuscateSwitches` in direct CLI presets.
+
+### Fixed
+- **Modern Java 17/21 correctness**: passed Multi-Release `META-INF/versions/*` entries through untouched, protected `module-info.class` from trimming/renaming/version inflation, enforced bidirectional `NestHost`/`NestMembers` and `sealed`/`PermittedSubclasses` package affinity, and kept `core.parameters` in sync with injected parameters.
+- **Serialization, records, and sibling rename collisions**: preserved `writeObject`/`readObject`/`writeReplace`/`readResolve` and record accessors during salting and parameter obfuscation, checked all sibling classes in `impactedClasses` when allocating renamed method/field names, and guarded the JVM 255-slot parameter ceiling and `LdcInsnNode(Handle)` dynamic calls.
+- **String decryption caching & AES key scrambling**: cached decrypted `String`s directly in `cacheName` instead of retaining `StackTraceElement[]` arrays on heap, and scrambled AES key/IV material in `<clinit>` using split salt-masked arrays.
+- **`FrameworkGuard`, `ReferenceObfuscation`, and CLI**: covered all 21 passes plus `$*` inner classes on `@Mixin`, added `quilt.mod.json`, `mods.toml`/`neoforge.mods.toml`, `MANIFEST.MF` `MixinConfigs`, Java agent `premain`/`agentmain`, and SPI `provider()` protection; fixed inherited `protected` checks and final-field writes in `ReferenceObfuscationTransformer`; fixed `--init` `exclusions.json` schema (`{"global": {"class": []}}`) and non-zero exit when class export fails; routed remaining RNGs through `Context.random(...)` for full `--seed` reproducibility.
+
 ## v2.2.0
 
 ### Added

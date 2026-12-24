@@ -15,8 +15,8 @@ import java.util.List;
 public class DefaultStringInitializer implements IStringInitializer {
     @Override
     public void generate(Context context, JClass clazz, String fieldName, String cacheName, List<String> strings) {
-        
-        int key = random.nextInt(Short.MAX_VALUE);
+        var rng = context.random("def-str:" + clazz.originalName());
+        int key = rng.nextInt(Short.MAX_VALUE);
         var strBuilder = new StringBuilder();
         var lengthStr = new StringBuilder();
 

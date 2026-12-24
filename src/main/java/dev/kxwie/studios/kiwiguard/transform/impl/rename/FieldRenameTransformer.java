@@ -126,7 +126,7 @@ public class FieldRenameTransformer extends Transformer {
                 return Mappings.FIELD.retrieve(id).value();
         }
 
-        return context.dictionary().newFieldName(prefix.value(), clazz, field.desc());
+        return context.dictionary().newFieldName(prefix.value(), impactedClasses, field.desc());
     }
 
     private boolean skipHierarchy(JField field, Set<JClass> impactedClass) {

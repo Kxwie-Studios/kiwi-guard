@@ -15,6 +15,7 @@ public class LineNumberTransformer extends Transformer {
 
     @Override
     public void transform(Context context) {
+        var rng = rng(context);
         for(var clazz : context.classes()) {
             if(Exclusions.LINE_NUMBERS.excluded(clazz))
                 continue;
@@ -30,7 +31,7 @@ public class LineNumberTransformer extends Transformer {
                     if(remove.value()) {
                         method.insns().remove(ln);
                     } else {
-                        ln.line = random.nextInt(Short.MAX_VALUE);
+                        ln.line = rng.nextInt(Short.MAX_VALUE);
                     }
                     markChange();
                 }

@@ -80,21 +80,28 @@ public final class FrameworkGuard {
 
         var manifestBytes = resources.get("META-INF/MANIFEST.MF");
         if (manifestBytes != null) {
-            protectedClasses += protectManifestEntries(manifestBytes);
+            protectedClasses += protectManifestEntries(manifestBytes, mixinConfigs);
         }
 
         for (var entry : resources.entrySet()) {
             var name = entry.getKey();
             if (name.startsWith("META-INF/services/") && !name.endsWith("/")) {
-                protectedClasses += protectServiceProviders(name, entry.getValue());
+                protectedClasses += protectServiceProviders(context, name, entry.getValue());
             } else if (name.endsWith("mixins.json")) {
                 mixinConfigs.add(name);
+            } else if (name.equals("META-INF/mods.toml") || name.equals("META-INF/neoforge.mods.toml")) {
+                collectTomlMixinConfigs(entry.getValue(), mixinConfigs);
             }
         }
 
         var fabricBytes = resources.get("fabric.mod.json");
         if (fabricBytes != null) {
             protectedClasses += protectFabricMod(context, fabricBytes, mixinConfigs);
+        }
+
+        var quiltBytes = resources.get("quilt.mod.json");
+        if (quiltBytes != null) {
+            protectedClasses += protectQuiltMod(context, quiltBytes, mixinConfigs);
         }
 
         for (var configName : mixinConfigs) {
@@ -145,7 +152,7 @@ public final class FrameworkGuard {
         }
     }
 
-    private static int protectManifestEntries(byte[] bytes) {
+    private static int protectManifestEntries(byte[] bytes, Set<String> mixinConfigs) {
         int count = 0;
         try {
             var manifest = new Manifest(new ByteArrayInputStream(bytes));
@@ -155,7 +162,22 @@ public final class FrameworkGuard {
                 if (val != null && !val.isBlank()) {
                     var internal = val.trim().replace('.', '/');
                     Exclusions.TRIM.addClass(internal);
+                    if ("Premain-Class".equals(attr)) {
+                        protectMethodSignature(internal + ".premain(Ljava/lang/String;Ljava/lang/instrument/Instrumentation;)V");
+                        protectMethodSignature(internal + ".premain(Ljava/lang/String;)V");
+                    } else if ("Agent-Class".equals(attr) || "Launcher-Agent-Class".equals(attr)) {
+                        protectMethodSignature(internal + ".agentmain(Ljava/lang/String;Ljava/lang/instrument/Instrumentation;)V");
+                        protectMethodSignature(internal + ".agentmain(Ljava/lang/String;)V");
+                    }
                     count++;
+                }
+            }
+            var mixinAttr = attrs.getValue("MixinConfigs");
+            if (mixinAttr != null && !mixinAttr.isBlank()) {
+                for (var part : mixinAttr.split(",")) {
+                    var cfg = part.trim();
+                    if (!cfg.isEmpty())
+                        mixinConfigs.add(cfg);
                 }
             }
         } catch (Exception ignored) {
@@ -163,7 +185,7 @@ public final class FrameworkGuard {
         return count;
     }
 
-    private static int protectServiceProviders(String resourceName, byte[] bytes) {
+    private static int protectServiceProviders(Context context, String resourceName, byte[] bytes) {
         int count = 0;
         var serviceInterface = resourceName.substring("META-INF/services/".length()).trim().replace('.', '/');
         if (!serviceInterface.isEmpty()) {
@@ -182,7 +204,80 @@ public final class FrameworkGuard {
                 continue;
             var internal = line.replace('.', '/');
             Exclusions.TRIM.addClass(internal);
+            if (context.hasJarClass(internal)) {
+                var provClass = context.forName(internal);
+                for (var m : provClass.methods()) {
+                    if (m.isStatic() && m.originalName().equals("provider") && m.originalDesc().startsWith("()L")) {
+                        protectMethodSignature(internal + "." + m.simpleOriginalName());
+                    }
+                }
+            }
             count++;
+        }
+        return count;
+    }
+
+    private static void collectTomlMixinConfigs(byte[] bytes, Set<String> mixinConfigs) {
+        var text = new String(bytes, StandardCharsets.UTF_8);
+        boolean inMixinsBlock = false;
+        for (var rawLine : text.split("\\R")) {
+            int comment = rawLine.indexOf('#');
+            var line = (comment >= 0 ? rawLine.substring(0, comment) : rawLine).trim();
+            if (line.isEmpty())
+                continue;
+            if (line.startsWith("[")) {
+                inMixinsBlock = line.equals("[[mixins]]");
+                continue;
+            }
+            if (inMixinsBlock && line.startsWith("config")) {
+                int eq = line.indexOf('=');
+                if (eq > 0) {
+                    var val = line.substring(eq + 1).trim();
+                    if ((val.startsWith("\"") && val.endsWith("\"")) || (val.startsWith("'") && val.endsWith("'"))) {
+                        val = val.substring(1, val.length() - 1).trim();
+                    }
+                    if (!val.isEmpty())
+                        mixinConfigs.add(val);
+                }
+            }
+        }
+    }
+
+    private static int protectQuiltMod(Context context, byte[] bytes, Set<String> mixinConfigs) {
+        int count = 0;
+        try {
+            var root = new Gson().fromJson(new String(bytes, StandardCharsets.UTF_8), JsonObject.class);
+            if (root == null)
+                return 0;
+
+            if (root.has("mixin")) {
+                var m = root.get("mixin");
+                if (m.isJsonPrimitive() && m.getAsJsonPrimitive().isString()) {
+                    mixinConfigs.add(m.getAsString());
+                } else if (m.isJsonArray()) {
+                    for (var elem : m.getAsJsonArray()) {
+                        if (elem.isJsonPrimitive() && elem.getAsJsonPrimitive().isString())
+                            mixinConfigs.add(elem.getAsString());
+                    }
+                }
+            }
+
+            if (root.has("quilt_loader") && root.get("quilt_loader").isJsonObject()) {
+                var ql = root.getAsJsonObject("quilt_loader");
+                if (ql.has("entrypoints") && ql.get("entrypoints").isJsonObject()) {
+                    for (var entry : ql.getAsJsonObject("entrypoints").entrySet()) {
+                        if (!entry.getValue().isJsonArray())
+                            continue;
+                        for (var elem : entry.getValue().getAsJsonArray()) {
+                            String raw = extractEntrypointString(elem);
+                            if (raw != null && !raw.isBlank())
+                                count += protectFabricEntrypoint(context, raw);
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Logger.warn("FrameworkGuard skipped malformed quilt.mod.json: %s", e.getMessage());
         }
         return count;
     }
@@ -300,19 +395,32 @@ public final class FrameworkGuard {
     }
 
     private static void protectMixinClass(String internalName) {
-        Exclusions.TRIM.addClass(internalName);
-        Exclusions.RENAME_CLASS.addClass(internalName);
-        Exclusions.RENAME_FIELD.addClass(internalName);
-        Exclusions.RENAME_METHOD.addClass(internalName);
-        Exclusions.METHOD_SALTING.addClass(internalName);
-        Exclusions.CLASS_SALTING.addClass(internalName);
-        Exclusions.PARAMETER_OBFUSCATE.addClass(internalName);
-        Exclusions.INTEGER_ENCRYPTION.addClass(internalName);
-        Exclusions.STRING_ENCRYPTION.addClass(internalName);
-        Exclusions.REFERENCE_OBFUSCATE.addClass(internalName);
-        Exclusions.FLOW_FLATTEN.addClass(internalName);
-        Exclusions.FLOW_SHUFFLE.addClass(internalName);
-        Exclusions.STRIP_METADATA.addClass(internalName);
+        protectMixinPattern(internalName);
+        protectMixinPattern(internalName + "$*");
+    }
+
+    private static void protectMixinPattern(String pattern) {
+        Exclusions.TRIM.addClass(pattern);
+        Exclusions.RENAME_CLASS.addClass(pattern);
+        Exclusions.RENAME_FIELD.addClass(pattern);
+        Exclusions.RENAME_METHOD.addClass(pattern);
+        Exclusions.LOCAL_NAMES.addClass(pattern);
+        Exclusions.LINE_NUMBERS.addClass(pattern);
+        Exclusions.METHOD_SALTING.addClass(pattern);
+        Exclusions.CLASS_SALTING.addClass(pattern);
+        Exclusions.PARAMETER_OBFUSCATE.addClass(pattern);
+        Exclusions.FIX_CONSTANTS.addClass(pattern);
+        Exclusions.INTEGER_ENCRYPTION.addClass(pattern);
+        Exclusions.NUMBER_OBFUSCATE.addClass(pattern);
+        Exclusions.ARITHMETIC_OBFUSCATE.addClass(pattern);
+        Exclusions.STRING_ENCRYPTION.addClass(pattern);
+        Exclusions.SWITCH_OBFUSCATE.addClass(pattern);
+        Exclusions.REFERENCE_OBFUSCATE.addClass(pattern);
+        Exclusions.FLOW_FLATTEN.addClass(pattern);
+        Exclusions.FLOW_SHUFFLE.addClass(pattern);
+        Exclusions.BOGUS_JUMP.addClass(pattern);
+        Exclusions.EXCEPTION_FLOW.addClass(pattern);
+        Exclusions.STRIP_METADATA.addClass(pattern);
     }
 
     private static void protectMethodSignature(String fullMethodPattern) {

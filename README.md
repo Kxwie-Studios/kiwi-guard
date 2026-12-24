@@ -7,7 +7,7 @@
 [![Java 17+](https://img.shields.io/badge/Java-17%2B-informational?style=flat-square)](#requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)](./LICENSE)
 
-Runs a configurable 21-pass bytecode transformation pipeline — hierarchy-aware renaming, AES-256/XOR string encryption, integer/float/double/long obfuscation, polymorphic Mixed Boolean-Arithmetic (MBA) rewriting, control-flow flattening and shuffling, 6-family opaque predicates, and `invokedynamic` reference hiding — with built-in Fabric/Mixin/Forge/SPI framework protection, direct `--in`/`--out` CLI presets, ASM `CheckClassAdapter` verification, and ProGuard-compatible mapping export.
+Runs a configurable 22-pass bytecode transformation pipeline — hierarchy-aware renaming, AES-256/XOR/`ConstantDynamic` string encryption, integer/float/double/long obfuscation, nested/affine Mixed Boolean-Arithmetic (MBA) rewriting, bijective switch obfuscation, control-flow flattening and shuffling, diverging 6-family opaque predicates, and `invokedynamic` reference hiding — with built-in Fabric/Quilt/Mixin/Forge/NeoForge/SPI/Agent protection, direct `--in`/`--out` CLI presets, ASM `CheckClassAdapter` verification, and ProGuard-compatible mapping export.
 
 Prebuilt shaded JARs are available on [Releases](https://github.com/Kxwie-Studios/kiwi-guard/releases/latest). See [CHANGELOG.md](./CHANGELOG.md) and [SECURITY.md](./SECURITY.md).
 
@@ -27,7 +27,7 @@ The repository includes the Maven Wrapper, so a local Maven installation is not 
 .\mvnw.cmd package
 ```
 
-This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation and Fabric/Mixin/Forge/SPI mod verification) and outputs a shaded JAR at `target/kiwi-guard-2.2.0.jar`.
+This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fabric/Quilt/Mixin/Forge/NeoForge/SPI mod verification, and Java 17+ `sealed`/`record`/Multi-Release/serialization checks) and outputs a shaded JAR at `target/kiwi-guard-2.3.0.jar`.
 
 ```bash
 ./mvnw test
@@ -38,7 +38,7 @@ This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation and 
 ### Direct CLI Mode (no config file required)
 
 ```bash
-java -jar kiwi-guard-2.2.0.jar --in=app.jar --out=app-obf.jar --preset=strong --verify
+java -jar kiwi-guard-2.3.0.jar --in=app.jar --out=app-obf.jar --preset=strong --verify
 ```
 
 Available presets: `standard` (default), `strong`, and `mod` (Fabric/Mixin/Forge safe).
@@ -48,8 +48,8 @@ Available presets: `standard` (default), `strong`, and `mod` (Fabric/Mixin/Forge
 Generate a starter `workspace/config.json` and `workspace/exclusions.json`, or edit your own:
 
 ```bash
-java -jar kiwi-guard-2.2.0.jar --init
-java -jar kiwi-guard-2.2.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
+java -jar kiwi-guard-2.3.0.jar --init
+java -jar kiwi-guard-2.3.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
 ```
 
 ### CLI Options
@@ -100,14 +100,15 @@ After a run finishes, Kiwi Guard exports mappings to both `workspace/mappings/la
     "fixConstants": { "enabled": true },
     "integerEncrypt": { "enabled": true },
     "obfuscateNumbers": { "enabled": true, "longs": true, "floats": true, "doubles": true },
-    "encryptStrings": { "enabled": true, "translateConcat": true, "minLength": 2, "mode": "mixed" },
-    "obfuscateArithmetic": { "enabled": true, "density": 2, "longs": true },
+    "encryptStrings": { "enabled": true, "translateConcat": true, "minLength": 2, "mode": "mixed", "useCondy": true },
+    "obfuscateArithmetic": { "enabled": true, "density": 2, "longs": true, "nested": true, "iinc": true },
+    "obfuscateSwitches": { "enabled": true, "decoys": 2 },
     "controlFlowFlatten": { "enabled": true, "useSalt": true },
     "controlFlowShuffle": { "enabled": true },
     "bogusJumps": { "enabled": true, "density": 8 },
     "exceptionFlow": { "enabled": true },
     "cleanDeadCode": { "enabled": true },
-    "referenceObfuscate": { "enabled": true },
+    "referenceObfuscate": { "enabled": true, "autoTargetInternal": false },
     "stripMetadata": { "enabled": true, "stripSourceFile": true, "stripSignatures": false, "stripInnerClasses": false, "markSynthetic": true }
   }
 }
@@ -120,32 +121,33 @@ After a run finishes, Kiwi Guard exports mappings to both `workspace/mappings/la
 | `trim` | `classes`, `fields`, `methods` | Removes unreferenced non-hierarchical members and unreferenced empty classes |
 | `renameFields` | `preserveRecordNames`, `renameEnumConstants`, `prefix`, `shuffle` | Renames fields across class hierarchies; preserves Java record names and `ACC_ENUM` constants by default |
 | `renameMethods` | `prefix`, `shuffle` | Renames methods across inheritance trees, preserving library overrides, record accessors, and `LambdaMetafactory` SAM names |
-| `renameClasses` | `prefix`, `randomize`, `widenAccess` | Renames classes while preserving `NestHost` package affinity, widens access across packages, and remaps `MANIFEST.MF`, `fabric.mod.json`, and `META-INF/services/*` |
+| `renameClasses` | `prefix`, `randomize`, `widenAccess` | Renames classes while preserving bidirectional `NestHost`/`NestMembers` and Java 17+ `sealed`/`PermittedSubclasses` package affinity, skips `module-info.class`, widens access safely, and remaps `MANIFEST.MF`, `fabric.mod.json`, and `META-INF/services/*` |
 | `localNames` | — | Clears `LocalVariableTable` and method parameter metadata |
 | `lineNumbers` | `remove` | Strips line number tables (`true`) or randomizes line numbers (`false`) |
-| `methodSalting` | — | Injects an `int` salt parameter propagated across call sites |
+| `methodSalting` | — | Injects an `int` salt parameter propagated across call sites while preserving serialization hooks and record accessors |
 | `classSalting` | `unifyAccess` | Adds per-class runtime salt fields initialized via a chunked dispatcher with dynamic init-order lookup |
-| `methodParameterObfuscate` | — | Appends an extra `int` parameter to non-hierarchical methods and rewrites call sites |
+| `methodParameterObfuscate` | — | Appends an actively checked `int` parameter bound to call sites via salt masks |
 | `fixConstants` | — | Moves `ConstantValue` static field initializers into `<clinit>` so later passes can encrypt them |
 | `integerEncrypt` | — | Encrypts integer pushes into a class-scoped packed array unpacked at `<clinit>` |
 | `obfuscateNumbers` | `longs`, `floats`, `doubles` | Obfuscates `long`, `float`, and `double` constants using salt-coupled XOR masks and raw-bit conversions |
-| `encryptStrings` | `translateConcat`, `minLength`, `mode` | Translates `StringConcatFactory` indys to `StringBuilder` and encrypts strings (`mixed`, `default`, `xor`, `aes`) with caller-bound decryptors |
-| `obfuscateArithmetic` | `density`, `longs` | Rewrites `int`/`long` add, sub, xor, and, or instructions into bit-exact Mixed Boolean-Arithmetic (MBA) identities |
+| `encryptStrings` | `translateConcat`, `minLength`, `mode`, `useCondy` | Translates `StringConcatFactory` indys and encrypts strings (`mixed`, `default`, `xor`, `aes`, `condy`) with cached caller-bound decryptors, Java 11+ `ConstantDynamic` loading, and salt-masked AES key/IV reconstruction |
+| `obfuscateArithmetic` | `density`, `longs`, `nested`, `iinc` | Rewrites `int`/`long` bitwise/arithmetic ops and `IINC` into bit-exact nested & affine Mixed Boolean-Arithmetic (MBA) identities |
+| `obfuscateSwitches` | `decoys` | Rewrites `TABLESWITCH`/`LOOKUPSWITCH` tables into salted bijective `(v * oddMul) ^ mask` `LOOKUPSWITCH` tables with decoy trampolines |
 | `controlFlowFlatten` | `useSalt` | Routes blocks with matching stack frames through a `LOOKUPSWITCH` dispatcher |
 | `controlFlowShuffle` | — | Reorders basic blocks in methods without try-catch tables and repairs fall-through jumps |
-| `bogusJumps` | `density` | Inserts salt-seeded number-theoretic opaque predicate dead branches |
+| `bogusJumps` | `density` | Inserts salt- or live-local-seeded opaque predicates with diverging `IllegalStateException` dead traps |
 | `exceptionFlow` | — | Attaches bogus `TryCatchBlockNode` ranges backed by out-of-range rethrow handlers |
 | `cleanDeadCode` | — | Removes unreachable instructions and prunes dead try-catch entries |
-| `referenceObfuscate` | — | Rewrites matched public/safe method and field accesses to `invokedynamic` with XOR-encrypted target descriptors |
+| `referenceObfuscate` | `autoTargetInternal` | Rewrites matched (or auto-targeted internal) safe method and field accesses to `invokedynamic` with XOR-encrypted target descriptors |
 | `stripMetadata` | `stripSourceFile`, `stripSignatures`, `stripInnerClasses`, `markSynthetic` | Strips debug/identifying attributes and marks obfuscated members `ACC_SYNTHETIC` |
 
 ## Framework & Mod Protection (`autoProtectFrameworks`)
 
 Enabled by default (`"autoProtectFrameworks": true`), Kiwi Guard automatically safeguards:
 
-- **Fabric & SpongePowered Mixin**: reads `fabric.mod.json` entrypoints and `*.mixins.json` configs, remaps Fabric entrypoint classes, protects `onInitialize*` / `::method` signatures, and prevents injecting unsafe fields/methods or renaming `@Mixin`, `@Shadow`, `@Inject`, `@Redirect`, `@Overwrite`, `@Accessor`, and `@Invoker` targets.
-- **Forge & NeoForge**: protects `@Mod`, `@EventBusSubscriber`, and `@SubscribeEvent` classes and handlers from trimming, renaming, and parameter injection.
-- **Java SPI & Runnable JARs**: remaps `META-INF/services/*` service provider files and `META-INF/MANIFEST.MF` `Main-Class`/`Premain-Class`/`Agent-Class` attributes while protecting their entry classes from trimming.
+- **Fabric, Quilt & SpongePowered Mixin**: reads `fabric.mod.json`, `quilt.mod.json`, and `*.mixins.json` configs, remaps entrypoint classes, protects `onInitialize*` / `::method` signatures, and prevents transforming `@Mixin` classes (including nested `$*` inner classes) or `@Shadow`/`@Inject`/`@Redirect`/`@Overwrite`/`@Accessor`/`@Invoker` targets.
+- **Forge & NeoForge**: reads `MANIFEST.MF` `MixinConfigs`, `META-INF/mods.toml`, and `META-INF/neoforge.mods.toml`, and protects `@Mod`, `@EventBusSubscriber`, and `@SubscribeEvent` classes and handlers.
+- **Java SPI, Agents & Runnable JARs**: remaps `META-INF/services/*` service provider files (protecting Java 9+ static `provider()` methods) and `META-INF/MANIFEST.MF` `Main-Class`/`Premain-Class`/`Agent-Class`/`Launcher-Agent-Class` attributes (protecting `premain`/`agentmain` signatures).
 
 ## License
 

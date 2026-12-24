@@ -10,6 +10,7 @@ import dev.kxwie.studios.kiwiguard.transform.impl.flow.BogusJumpTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.flow.ControlFlowFlatteningTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.flow.ControlFlowShufflingTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.flow.ExceptionFlowTransformer;
+import dev.kxwie.studios.kiwiguard.transform.impl.flow.SwitchObfuscationTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.optimize.DeadCodeCleanTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.optimize.TrimTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.rename.ClassRenameTransformer;
@@ -49,6 +50,7 @@ public final class TransformerOrder {
             StringEncryptTransformer::new,
             ArithmeticObfuscationTransformer::new,
 
+            SwitchObfuscationTransformer::new,
             ControlFlowFlatteningTransformer::new,
             ControlFlowShufflingTransformer::new,
             BogusJumpTransformer::new,

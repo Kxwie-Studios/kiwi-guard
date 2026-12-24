@@ -17,17 +17,23 @@ import org.objectweb.asm.tree.MethodInsnNode;
 
 import java.util.List;
 import java.util.Map;
-
+import java.util.Random;
 
 public class DefaultStringDecryptor implements IStringDecryptor {
     private String decryptorName;
+    private final Random rng;
     private final int[] keys;
     private final int idxXor, traceXor;
 
     public DefaultStringDecryptor() {
-        this.keys = CryptUtils.generateKeys(random, 32, 255);
-        this.idxXor = random.nextInt();
-        this.traceXor = random.nextInt();
+        this(random);
+    }
+
+    public DefaultStringDecryptor(Random rng) {
+        this.rng = rng;
+        this.keys = CryptUtils.generateKeys(rng, 32, 255);
+        this.idxXor = rng.nextInt();
+        this.traceXor = rng.nextInt();
     }
 
     @Override
@@ -38,19 +44,18 @@ public class DefaultStringDecryptor implements IStringDecryptor {
         var idxValVar = method.allocVar(Type.INT_TYPE);
         var xorValueVar = method.allocVar(Type.INT_TYPE);
 
-        var cachedTraceVar = method.allocVar();
+        var cachedVar = method.allocVar();
         var idxVar = method.allocVar(Type.INT_TYPE);
         var charArrVar = method.allocVar();
-        var stackElementsVar = method.allocVar();
         var elementVar = method.allocVar();
         var hashVar = method.allocVar(Type.INT_TYPE);
         var iVar = method.allocVar(Type.INT_TYPE);
         var xorKey = method.allocVar(Type.INT_TYPE);
+        var resultVar = method.allocVar();
 
         var loop = new LabelNode();
         var afterLoop = new LabelNode();
-        var newTraceLabel = new LabelNode();
-        var exitLabel = new LabelNode();
+        var cacheMiss = new LabelNode();
 
         var builder = new InsnBuilder()
                 .label(new LabelNode())
@@ -60,43 +65,29 @@ public class DefaultStringDecryptor implements IStringDecryptor {
                 ._var(ISTORE, idxVar)
 
                 .label(new LabelNode())
+                .field(GETSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;")
+                ._var(ILOAD, idxVar)
+                .aaload()
+                ._var(ASTORE, cachedVar)
+
+                ._var(ALOAD, cachedVar)
+                .jump(IFNULL, cacheMiss)
+
+                ._var(ALOAD, cachedVar)
+                .type(CHECKCAST, "java/lang/String")
+                ._areturn()
+
+                .label(cacheMiss)
                 .field(GETSTATIC, clazz.name(), fieldName, "[Ljava/lang/String;")
                 ._var(ILOAD, idxVar)
                 .aaload()
                 .method(INVOKEVIRTUAL, "java/lang/String", "toCharArray", "()[C")
                 ._var(ASTORE, charArrVar)
 
-                .label(new LabelNode())
-                .field(GETSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;")
-                ._var(ILOAD, idxVar)
-                .aaload()
-                .type(CHECKCAST, "[Ljava/lang/StackTraceElement;")
-                ._var(ASTORE, cachedTraceVar)
-
-                .label(new LabelNode())
-                ._var(ALOAD, cachedTraceVar)
-                .jump(IFNULL, newTraceLabel)
-
-                .label(new LabelNode())
-                ._var(ALOAD, cachedTraceVar)
-                ._var(ASTORE, stackElementsVar)
-                ._goto(exitLabel)
-
-                .label(newTraceLabel)
                 .type(NEW, "java/lang/Throwable")
                 .dup()
                 .method(INVOKESPECIAL, "java/lang/Throwable", "<init>", "()V")
                 .method(INVOKEVIRTUAL, "java/lang/Throwable", "getStackTrace", "()[Ljava/lang/StackTraceElement;")
-                ._var(ASTORE, stackElementsVar)
-
-                .label(new LabelNode())
-                .field(GETSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;")
-                ._var(ILOAD, idxVar)
-                ._var(ALOAD, stackElementsVar)
-                .aastore()
-
-                .label(exitLabel)
-                ._var(ALOAD, stackElementsVar)
                 ._const(1)
                 .aaload()
                 ._var(ASTORE, elementVar)
@@ -127,13 +118,13 @@ public class DefaultStringDecryptor implements IStringDecryptor {
                 .label(loop)
                 ._var(ILOAD, iVar)
                 .add(context.properties().add(ASMUtils.pushInt(keys.length - 1), Property.IGNORE_INTEGER))
-                .iand(); 
+                .iand();
 
         var end = new LabelNode();
         var routeBuilder = new InsnBuilder();
         var lbls = new LabelNode[keys.length];
 
-        for(int i = 0; i < keys.length; i++) {
+        for (int i = 0; i < keys.length; i++) {
             var route = new LabelNode();
             lbls[i] = route;
 
@@ -179,6 +170,14 @@ public class DefaultStringDecryptor implements IStringDecryptor {
                 ._var(ALOAD, charArrVar)
                 .method(INVOKESPECIAL, "java/lang/String", "<init>", "([C)V")
                 .method(INVOKEVIRTUAL, "java/lang/String", "intern", "()Ljava/lang/String;")
+                ._var(ASTORE, resultVar)
+
+                .field(GETSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;")
+                ._var(ILOAD, idxVar)
+                ._var(ALOAD, resultVar)
+                .aastore()
+
+                ._var(ALOAD, resultVar)
                 ._areturn();
 
         method.insns().add(builder.result());
@@ -187,19 +186,17 @@ public class DefaultStringDecryptor implements IStringDecryptor {
 
     @Override
     public InsnList addAndCall(Context context, JMethod method, AbstractInsnNode callSite, Map<AbstractInsnNode, SimpleFrame> frames, List<String> strings, String str) {
-        
         var callerClass = method.owner().name().replace('/', '.');
         var callerMethod = method.name();
         var traceKey = ((callerClass.hashCode() ^ callerMethod.hashCode()) >> 16) ^ traceXor;
 
-        
-        var key = random.nextInt() >> 16;
+        var key = rng.nextInt() >> 16;
         var encryptedString = CryptUtils.xor(str, key ^ traceKey, keys, keys[0]);
         var idx = strings.size();
         var idxVal = idx ^ idxXor;
 
         var builder = new InsnBuilder().add(context.properties().add(ASMUtils.pushInt(idxVal), Property.IGNORE_INTEGER));
-        if(method.canSalt(frames.get(callSite))) {
+        if (method.canSalt(frames.get(callSite))) {
             var mask = method.seed();
             var masked = method.salt().value() & mask;
 
@@ -210,7 +207,7 @@ public class DefaultStringDecryptor implements IStringDecryptor {
                     ._int(masked ^ (key << 16))
                     .ixor();
         } else {
-            builder._int((key << 16) | random.nextInt(Short.MAX_VALUE)).addProps(context, Property.IGNORE_INTEGER);
+            builder._int((key << 16) | rng.nextInt(Short.MAX_VALUE)).addProps(context, Property.IGNORE_INTEGER);
         }
         builder.add(context.properties().add(new MethodInsnNode(INVOKESTATIC, method.owner().name(), decryptorName, "(II)Ljava/lang/String;", method.owner().isInterface()), Property.IGNORE_REF_OBFUSCATION));
         strings.add(encryptedString);

@@ -4,6 +4,8 @@ import dev.kxwie.studios.kiwiguard.context.Context;
 import dev.kxwie.studios.kiwiguard.naming.Mappings;
 import dev.kxwie.studios.kiwiguard.tree.impl.JClass;
 
+import java.util.Collection;
+
 
 public class AggressiveDictionary implements IDictionary {
     private final Context context;
@@ -42,6 +44,18 @@ public class AggressiveDictionary implements IDictionary {
     }
 
     @Override
+    public String newMethodName(String prefix, Collection<JClass> impacted, String desc) {
+        int counter = 0;
+        var result = "";
+
+        do {
+            result = prefix + newName(counter++);
+        } while (isMethodMappedAny(impacted, result, desc));
+
+        return result;
+    }
+
+    @Override
     public String newFieldName(String prefix, JClass owner, String desc) {
         int counter = 0;
         var result = "";
@@ -49,6 +63,18 @@ public class AggressiveDictionary implements IDictionary {
         do {
             result = prefix + newName(counter++);
         } while (isFieldMapped(owner, result, desc));
+
+        return result;
+    }
+
+    @Override
+    public String newFieldName(String prefix, Collection<JClass> impacted, String desc) {
+        int counter = 0;
+        var result = "";
+
+        do {
+            result = prefix + newName(counter++);
+        } while (isFieldMappedAny(impacted, result, desc));
 
         return result;
     }
@@ -83,6 +109,22 @@ public class AggressiveDictionary implements IDictionary {
 
     private boolean isClassMapped(String name) {
         return context.hasClass(name) || Mappings.CLASS.containsNew(name);
+    }
+
+    private boolean isFieldMappedAny(Collection<JClass> classes, String name, String desc) {
+        for (var c : classes) {
+            if (isFieldMapped(c, name, desc))
+                return true;
+        }
+        return false;
+    }
+
+    private boolean isMethodMappedAny(Collection<JClass> classes, String name, String desc) {
+        for (var c : classes) {
+            if (isMethodMapped(c, name, desc))
+                return true;
+        }
+        return false;
     }
 
     private boolean isFieldMapped(JClass owner, String name, String desc) {

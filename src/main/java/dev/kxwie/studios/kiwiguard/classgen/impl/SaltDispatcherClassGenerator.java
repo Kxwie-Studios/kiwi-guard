@@ -234,6 +234,7 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
     }
 
     private JMethod addClassValueInit(Context context, JClass clazz, JField classValues) {
+        var rng = context.random("saltDispatcher");
         var salted = context.classes().stream().filter(JClass::hasSalt).toList();
         var method = clazz.createMethod(PRIVATE_STATIC, context.dictionary().newMethodName(clazz, "()V"), "()V");
         var rootBody = new InsnBuilder(method.insns());
@@ -248,7 +249,7 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
 
             for (int i = start; i < end; i++) {
                 var c = salted.get(i);
-                var fakeNum = random.nextInt();
+                var fakeNum = rng.nextInt();
                 int num;
                 if (c.hasFirstInitializerClass() && c.getFirstInitializerClass().hasSalt()) {
                     var initializerClass = c.getFirstInitializerClass();

@@ -10,6 +10,7 @@ import dev.kxwie.studios.kiwiguard.file.impl.references.ReferenceLoader;
 import dev.kxwie.studios.kiwiguard.file.mapping.MappingExport;
 import dev.kxwie.studios.kiwiguard.file.mapping.ProguardMappingExport;
 import dev.kxwie.studios.kiwiguard.log.Logger;
+import dev.kxwie.studios.kiwiguard.transform.Setting;
 import dev.kxwie.studios.kiwiguard.transform.TransformerOrder;
 
 import java.io.IOException;
@@ -34,9 +35,9 @@ public class Main {
 
     private static final Set<String> STANDARD_PRESET = Set.of(
             "trim", "renameFields", "renameMethods", "renameClasses",
-            "localNames", "lineNumbers", "fixConstants", "integerEncrypt",
+            "localNames", "lineNumbers", "classSalting", "fixConstants", "integerEncrypt",
             "obfuscateNumbers", "encryptStrings", "obfuscateArithmetic",
-            "controlFlowFlatten", "controlFlowShuffle", "bogusJumps",
+            "obfuscateSwitches", "controlFlowFlatten", "controlFlowShuffle", "bogusJumps",
             "cleanDeadCode", "stripMetadata"
     );
 
@@ -44,7 +45,7 @@ public class Main {
             "renameFields", "renameMethods", "renameClasses",
             "localNames", "lineNumbers", "fixConstants", "integerEncrypt",
             "obfuscateNumbers", "encryptStrings", "obfuscateArithmetic",
-            "controlFlowFlatten", "bogusJumps", "cleanDeadCode", "stripMetadata"
+            "obfuscateSwitches", "controlFlowFlatten", "bogusJumps", "cleanDeadCode", "stripMetadata"
     );
 
     private static final String BAD_ARGS = """
@@ -197,6 +198,11 @@ public class Main {
         context.transform()
                 .exportJar();
 
+        if (context.failedClasses() > 0) {
+            Logger.error("Aborting: %s class(es) failed to export.", context.failedClasses());
+            return 1;
+        }
+
         if (context.verifyOutput()) {
             try {
                 Logger.info("Verifying exported JAR bytecode...");
@@ -244,15 +250,28 @@ public class Main {
 
         for (var transformer : TransformerOrder.createTransformers()) {
             boolean include = switch (preset) {
-                case "strong" -> !"referenceObfuscate".equals(transformer.key());
+                case "strong" -> true;
                 case "mod" -> MOD_PRESET.contains(transformer.key());
                 default -> STANDARD_PRESET.contains(transformer.key());
             };
             if (include) {
+                if ("strong".equals(preset) && "referenceObfuscate".equals(transformer.key())) {
+                    enableBooleanSetting(transformer, "autoTargetInternal");
+                }
                 ctx.transformers().add(transformer);
             }
         }
         return ctx;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void enableBooleanSetting(dev.kxwie.studios.kiwiguard.transform.Transformer transformer, String key) {
+        for (var s : transformer.settings()) {
+            if (s.key().equals(key) && s.value() instanceof Boolean) {
+                ((Setting<Boolean>) s).setValue(true);
+                return;
+            }
+        }
     }
 
     private static int scaffoldWorkspace() {
@@ -263,7 +282,7 @@ public class Main {
 
             var exclFile = Context.getFromWorkspace("exclusions.json");
             if (!exclFile.exists()) {
-                Files.writeString(exclFile.toPath(), "{\n  \"global\": []\n}\n");
+                Files.writeString(exclFile.toPath(), "{\n  \"global\": {\n    \"class\": []\n  }\n}\n");
             }
             Logger.success("Initialized workspace/config.json and workspace/exclusions.json");
             return 0;

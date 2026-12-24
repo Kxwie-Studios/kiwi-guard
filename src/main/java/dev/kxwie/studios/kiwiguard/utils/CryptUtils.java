@@ -45,18 +45,22 @@ public class CryptUtils {
     }
 
     public static SecretKey getKey() {
-        try {
-            var gen = KeyGenerator.getInstance("AES");
-            gen.init(256, new SecureRandom());
-            return gen.generateKey();
-        } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException("AES algorithm unavailable", e);
-        }
+        return getKey(new SecureRandom());
+    }
+
+    public static SecretKey getKey(Random rng) {
+        var raw = new byte[32];
+        rng.nextBytes(raw);
+        return new SecretKeySpec(raw, "AES");
     }
 
     public static byte[] getIv() {
+        return getIv(new SecureRandom());
+    }
+
+    public static byte[] getIv(Random rng) {
         var iv = new byte[16];
-        new SecureRandom().nextBytes(iv);
+        rng.nextBytes(iv);
         return iv;
     }
 

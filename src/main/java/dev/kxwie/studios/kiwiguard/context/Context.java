@@ -42,6 +42,7 @@ public class Context {
     private final Map<String, JClass> classes, artificials, libraries, excluded;
     private int writerFlags;
     private int version;
+    private int failedClasses;
     private boolean computeFrames, aggressiveOverload, verifyOutput, autoProtectFrameworks = true;
     private Long seed;
     private String dictionaryString;
@@ -101,6 +102,14 @@ public class Context {
         Logger.info("Reading input JAR...");
         this.readJar();
 
+        if (seed != null) {
+            for (var clazz : classes.values()) {
+                for (var method : clazz.methods()) {
+                    method.setSeed(random("method-seed:" + clazz.originalName() + "." + method.simpleOriginalName()).nextInt());
+                }
+            }
+        }
+
         Logger.info("Building hierarchy...");
         this.hierarchy.build();
         FrameworkGuard.apply(this);
@@ -141,9 +150,16 @@ public class Context {
                     bytes = is.readAllBytes();
                 }
 
+                if (name.startsWith("META-INF/versions/")) {
+                    resourceHandler.add(name, bytes);
+                    continue;
+                }
+
                 if(name.endsWith(".class")) {
                     var clazz = new JClass(ClassUtils.readClass(bytes));
-                    version = Math.max(clazz.version(), version);
+                    if (!clazz.isModule()) {
+                        version = Math.max(clazz.version(), version);
+                    }
 
                     if(Exclusions.GLOBAL.excluded(clazz)) {
                         clazz.setLibrary();
@@ -209,7 +225,7 @@ public class Context {
             outputFile.getParentFile().mkdirs();
         }
 
-        int failedClasses = 0;
+        this.failedClasses = 0;
         try (var jos = new JarOutputStream(new FileOutputStream(outputFile))) {
             resourceHandler().handleManifestFirst(jos);
 
@@ -221,7 +237,7 @@ public class Context {
                 try {
                     clazz.core().accept(writer);
                 } catch (Exception e) {
-                    failedClasses++;
+                    this.failedClasses++;
                     Logger.error("Error writing class %s: %s", clazz.name(), e.getMessage());
                     e.printStackTrace();
                     continue;
@@ -238,8 +254,8 @@ public class Context {
             throw new IllegalStateException("Failed to export output JAR `" + output + "`", e);
         }
 
-        if (failedClasses > 0) {
-            Logger.warn("Exported JAR with %s failed class(es)!", failedClasses);
+        if (this.failedClasses > 0) {
+            Logger.warn("Exported JAR with %s failed class(es)!", this.failedClasses);
         } else {
             Logger.success("Exported JAR successfully!");
         }
@@ -413,7 +429,11 @@ public class Context {
     }
 
     public int version() {
-        return version;
+        return version == 0 ? org.objectweb.asm.Opcodes.V17 : version;
+    }
+
+    public int failedClasses() {
+        return failedClasses;
     }
 
     public String dictionaryString() {

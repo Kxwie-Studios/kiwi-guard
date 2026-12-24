@@ -4,6 +4,8 @@ import dev.kxwie.studios.kiwiguard.context.Context;
 import dev.kxwie.studios.kiwiguard.naming.Mappings;
 import dev.kxwie.studios.kiwiguard.tree.impl.JClass;
 
+import java.util.Collection;
+
 public class SimpleDictionary implements IDictionary {
     private final Context context;
     private final String dictionary;
@@ -45,6 +47,18 @@ public class SimpleDictionary implements IDictionary {
     }
 
     @Override
+    public String newMethodName(String prefix, Collection<JClass> impacted, String desc) {
+        int counter = 0;
+        var result = "";
+
+        do {
+            result = prefix + newName(counter++);
+        } while (isMappedMethodAny(impacted, result));
+
+        return result;
+    }
+
+    @Override
     public String newFieldName(String prefix, JClass owner, String desc) {
         int counter = 0;
         var result = "";
@@ -52,6 +66,18 @@ public class SimpleDictionary implements IDictionary {
         do {
             result = prefix + newName(counter++);
         } while (isMappedField(owner, result));
+
+        return result;
+    }
+
+    @Override
+    public String newFieldName(String prefix, Collection<JClass> impacted, String desc) {
+        int counter = 0;
+        var result = "";
+
+        do {
+            result = prefix + newName(counter++);
+        } while (isMappedFieldAny(impacted, result));
 
         return result;
     }
@@ -96,6 +122,22 @@ public class SimpleDictionary implements IDictionary {
     public void revertField() {}
 
     
+    private boolean isMappedMethodAny(Collection<JClass> classes, String name) {
+        for (var clazz : classes) {
+            if (isMappedMethod(clazz, name))
+                return true;
+        }
+        return false;
+    }
+
+    private boolean isMappedFieldAny(Collection<JClass> classes, String name) {
+        for (var clazz : classes) {
+            if (isMappedField(clazz, name))
+                return true;
+        }
+        return false;
+    }
+
     private boolean isMappedMethod(JClass clazz, String name) {
         for(var member : clazz.tree()) {
             var mappedName = "%s.%s(".formatted(member.name(), name);

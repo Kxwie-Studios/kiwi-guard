@@ -100,12 +100,23 @@ public class JMethod implements IAccessFlags, ISaltable<MethodSalt>, IHierarchic
             salt.updateVar(salt.local() + type.getSize());
         }
 
+        if (core.parameters != null) {
+            core.parameters.add(new ParameterNode(null, org.objectweb.asm.Opcodes.ACC_SYNTHETIC));
+        }
         if(signature() != null) {
             core.signature = signature().replace(")", type.getDescriptor() + ")");
         }
         core.desc = desc().replace(")", type.getDescriptor() + ")");
         core.maxLocals += type.getSize();
         return spot;
+    }
+
+    public int argSlots() {
+        int slots = isStatic() ? 0 : 1;
+        for (var a : args()) {
+            slots += a.getSize();
+        }
+        return slots;
     }
 
     private static void shiftLocalVarAnnotations(List<LocalVariableAnnotationNode> annotations, int spot, int delta) {
@@ -169,6 +180,10 @@ public class JMethod implements IAccessFlags, ISaltable<MethodSalt>, IHierarchic
 
     public int seed() {
         return seed;
+    }
+
+    public void setSeed(int seed) {
+        this.seed = seed;
     }
 
     @Override

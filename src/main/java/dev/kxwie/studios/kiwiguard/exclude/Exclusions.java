@@ -30,6 +30,7 @@ public enum Exclusions {
     ARITHMETIC_OBFUSCATE("obfuscateArithmetic", true, false, true),
     STRING_ENCRYPTION("stringEncrypt", true, false, true, "encryptStrings"),
 
+    SWITCH_OBFUSCATE("obfuscateSwitches", true, false, true),
     FLOW_FLATTEN("controlFlowFlatten", true, false, true),
     FLOW_SHUFFLE("controlFlowShuffle", true, false, true),
     BOGUS_JUMP("bogusJumps", true, false, true),

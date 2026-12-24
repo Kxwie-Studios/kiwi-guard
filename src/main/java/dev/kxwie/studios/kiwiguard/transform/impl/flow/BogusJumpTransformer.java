@@ -1,5 +1,7 @@
 package dev.kxwie.studios.kiwiguard.transform.impl.flow;
 
+import dev.kxwie.studios.kiwiguard.analysis.interpreter.SimpleFrame;
+import dev.kxwie.studios.kiwiguard.analysis.interpreter.SimpleValue;
 import dev.kxwie.studios.kiwiguard.context.Context;
 import dev.kxwie.studios.kiwiguard.exclude.Exclusions;
 import dev.kxwie.studios.kiwiguard.property.Property;
@@ -13,7 +15,10 @@ import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.LookupSwitchInsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.TableSwitchInsnNode;
+import org.objectweb.asm.tree.TypeInsnNode;
+import org.objectweb.asm.tree.VarInsnNode;
 
 import java.util.ArrayList;
 import java.util.Random;
@@ -32,6 +37,7 @@ public class BogusJumpTransformer extends Transformer {
         int stride = Math.max(2, density.value());
 
         for (var clazz : context.classes()) {
+            if (clazz.isModule()) continue;
             if (Exclusions.BOGUS_JUMP.excluded(clazz)) continue;
 
             for (var method : clazz.methods()) {
@@ -57,6 +63,8 @@ public class BogusJumpTransformer extends Transformer {
                 int inserted = 0;
                 for (int i = 0; i < candidates.size(); i++) {
                     if (i % stride != 0) continue;
+                    if (insns.size() > MAX_METHOD_INSNS) break;
+
                     var insn = candidates.get(i);
                     var frame = frames.get(insn);
                     if (frame == null) continue;
@@ -74,21 +82,35 @@ public class BogusJumpTransformer extends Transformer {
         }
     }
 
+    private static int findLiveIntLocal(SimpleFrame frame, Random rng) {
+        var ints = new ArrayList<Integer>();
+        for (int i = 0; i < frame.getLocals(); i++) {
+            if (SimpleValue.INT_VALUE.equals(frame.getLocal(i))) {
+                ints.add(i);
+            }
+        }
+        return ints.isEmpty() ? -1 : ints.get(rng.nextInt(ints.size()));
+    }
+
     private InsnList buildOpaquePredicate(
             JMethod method,
-            dev.kxwie.studios.kiwiguard.analysis.interpreter.SimpleFrame frame,
+            SimpleFrame frame,
             LabelNode deadLabel,
             LabelNode realLabel,
             Random rng
     ) {
         var list = new InsnList();
-        boolean useSalt = method.canSalt(frame);
         int variant = rng.nextInt(6);
 
-        if (useSalt) {
+        if (method.canSalt(frame)) {
             list.add(method.salt().load());
         } else {
-            list.add(ASMUtils.pushInt(rng.nextInt()));
+            int liveLocal = findLiveIntLocal(frame, rng);
+            if (liveLocal >= 0) {
+                list.add(new VarInsnNode(ILOAD, liveLocal));
+            } else {
+                list.add(ASMUtils.pushInt(rng.nextInt()));
+            }
         }
 
         switch (variant) {
@@ -145,9 +167,10 @@ public class BogusJumpTransformer extends Transformer {
 
         list.add(new JumpInsnNode(GOTO, realLabel));
         list.add(deadLabel);
-        list.add(ASMUtils.pushInt(rng.nextInt()));
-        list.add(new InsnNode(POP));
-        list.add(new JumpInsnNode(GOTO, realLabel));
+        list.add(new TypeInsnNode(NEW, "java/lang/IllegalStateException"));
+        list.add(new InsnNode(DUP));
+        list.add(new MethodInsnNode(INVOKESPECIAL, "java/lang/IllegalStateException", "<init>", "()V", false));
+        list.add(new InsnNode(ATHROW));
         list.add(realLabel);
         return list;
     }
