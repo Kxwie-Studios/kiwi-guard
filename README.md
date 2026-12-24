@@ -1,15 +1,23 @@
-# Kiwi Guard
-
-**Java obfuscator** for JDK 17+ built on ASM 9.
-
-[![CI](https://img.shields.io/github/actions/workflow/status/Kxwie-Studios/kiwi-guard/ci.yml?branch=main&style=flat-square)](https://github.com/Kxwie-Studios/kiwi-guard/actions)
-[![Release](https://img.shields.io/github/v/release/Kxwie-Studios/kiwi-guard?style=flat-square)](https://github.com/Kxwie-Studios/kiwi-guard/releases/latest)
-[![Java 17+](https://img.shields.io/badge/Java-17%2B-informational?style=flat-square)](#requirements)
-[![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)](./LICENSE)
-
-Runs a configurable 22-pass bytecode transformation pipeline — hierarchy-aware renaming, AES-256/XOR/`ConstantDynamic` string encryption, integer/float/double/long obfuscation, nested/affine Mixed Boolean-Arithmetic (MBA) rewriting, bijective switch obfuscation, control-flow flattening and shuffling, diverging 6-family opaque predicates, and `invokedynamic` reference hiding — with built-in Fabric/Quilt/Mixin/Forge/NeoForge/SPI/Agent protection, direct `--in`/`--out` CLI presets, ASM `CheckClassAdapter` verification, and ProGuard-compatible mapping export.
-
-Prebuilt shaded JARs are available on [Releases](https://github.com/Kxwie-Studios/kiwi-guard/releases/latest). See [CHANGELOG.md](./CHANGELOG.md) and [SECURITY.md](./SECURITY.md).
+<div align="center">
+  <img src="./logo.svg" width="80" height="80" alt="Kiwi Guard logo" />
+  <h1>Kiwi Guard</h1>
+  <p><strong>Java 17+ bytecode obfuscator built on ASM 9</strong></p>
+  <p>
+    <a href="https://github.com/Kxwie-Studios/kiwi-guard/releases/latest"><img src="https://img.shields.io/github/v/release/Kxwie-Studios/kiwi-guard?style=flat-square" alt="Release" /></a>
+    <a href="https://github.com/Kxwie-Studios/kiwi-guard/actions"><img src="https://img.shields.io/github/actions/workflow/status/Kxwie-Studios/kiwi-guard/ci.yml?branch=main&style=flat-square" alt="CI" /></a>
+    <a href="#requirements"><img src="https://img.shields.io/badge/Java-17%2B-informational?style=flat-square" alt="Java 17+" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square" alt="License: MIT" /></a>
+  </p>
+  <p>
+    22-pass bytecode obfuscator with hierarchy-aware renaming, ConstantDynamic strings, MBA arithmetic, bijective switches, and control-flow flattening. Keeps Fabric, Quilt, NeoForge, and Mixin metadata intact, verifies output with ASM <code>CheckClassAdapter</code>, and ships a ProGuard stack-trace retracer.
+  </p>
+  <p>
+    <a href="https://github.com/Kxwie-Studios/kiwi-guard/releases/latest">Releases</a> ·
+    <a href="./CHANGELOG.md">Changelog</a> ·
+    <a href="./SECURITY.md">Security</a> ·
+    <a href="https://github.com/Kxwie-Studios/kiwi-native">Kiwi Native</a>
+  </p>
+</div>
 
 ## Requirements
 
