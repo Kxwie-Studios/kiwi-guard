@@ -37,6 +37,9 @@ public class ClassRenameTransformer extends Transformer {
 
         var pinnedPackages = computePinnedPackages(context);
         var defaultPrefix = prefix.value().replace('.', '/');
+        if (defaultPrefix.isEmpty() && context.hasModuleDescriptor()) {
+            defaultPrefix = "kg/internal/";
+        }
         var packagesWithMovedClasses = new HashSet<String>();
         for (var clazz : classes) {
             if (clazz.isModule() || Exclusions.RENAME_CLASS.excluded(clazz))

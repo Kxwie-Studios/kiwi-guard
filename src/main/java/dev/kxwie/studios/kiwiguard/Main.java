@@ -247,9 +247,6 @@ public class Main {
         }
 
         try {
-            if (!directMode) {
-                new ConfigWriter(context, configPath).write();
-            }
             new MappingExport(context).write();
             new ProguardMappingExport(context, mapOutPath.isEmpty() ? null : new File(mapOutPath)).write();
         } catch (IOException e) {

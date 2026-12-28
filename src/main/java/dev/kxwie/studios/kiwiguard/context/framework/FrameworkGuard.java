@@ -54,7 +54,10 @@ public final class FrameworkGuard {
             "onInitialize()V",
             "onInitializeClient()V",
             "onInitializeServer()V",
-            "onPreLaunch()V"
+            "onPreLaunch()V",
+            "onInitialize(Lorg/quiltmc/loader/api/ModContainer;)V",
+            "onInitializeClient(Lorg/quiltmc/loader/api/ModContainer;)V",
+            "onInitializeServer(Lorg/quiltmc/loader/api/ModContainer;)V"
     );
 
     private static final String[] MANIFEST_CLASS_ATTRS = {
@@ -91,6 +94,10 @@ public final class FrameworkGuard {
                 mixinConfigs.add(name);
             } else if (name.equals("META-INF/mods.toml") || name.equals("META-INF/neoforge.mods.toml")) {
                 collectTomlMixinConfigs(entry.getValue(), mixinConfigs);
+            } else if (name.equals("plugin.yml") || name.equals("paper-plugin.yml")) {
+                protectedClasses += protectBukkitPluginYml(entry.getValue());
+            } else if (name.startsWith("META-INF/versions/") && name.endsWith(".class") && !name.endsWith("/module-info.class")) {
+                protectedClasses += protectMultiReleaseClass(name, entry.getValue());
             }
         }
 
@@ -394,6 +401,14 @@ public final class FrameworkGuard {
                     ? root.get("package").getAsString().trim().replace('.', '/')
                     : "";
 
+            if (root.has("plugin") && root.get("plugin").isJsonPrimitive() && root.get("plugin").getAsJsonPrimitive().isString()) {
+                var pluginCls = root.get("plugin").getAsString().trim().replace('.', '/');
+                if (!pluginCls.isEmpty()) {
+                    protectMixinClass(pluginCls);
+                    count++;
+                }
+            }
+
             for (var listKey : new String[]{"mixins", "client", "server"}) {
                 if (!root.has(listKey) || !root.get(listKey).isJsonArray())
                     continue;
@@ -410,6 +425,67 @@ public final class FrameworkGuard {
             }
         } catch (Exception e) {
             Logger.warn("FrameworkGuard skipped malformed mixin config: %s", e.getMessage());
+        }
+        return count;
+    }
+
+    private static int protectBukkitPluginYml(byte[] bytes) {
+        int count = 0;
+        var text = new String(bytes, StandardCharsets.UTF_8);
+        for (var rawLine : text.split("\\R")) {
+            var line = rawLine.trim();
+            if (line.startsWith("#") || line.isEmpty())
+                continue;
+            for (var key : new String[]{"main:", "bootstrapper:", "loader:"}) {
+                if (line.startsWith(key)) {
+                    var val = line.substring(key.length()).trim().replace("\"", "").replace("'", "");
+                    if (!val.isEmpty()) {
+                        var internal = val.replace('.', '/');
+                        Exclusions.TRIM.addClass(internal);
+                        Exclusions.RENAME_CLASS.addClass(internal);
+                        count++;
+                    }
+                }
+            }
+        }
+        return count;
+    }
+
+    private static int protectMultiReleaseClass(String entryName, byte[] bytes) {
+        int count = 0;
+        int afterVer = entryName.indexOf('/', "META-INF/versions/".length());
+        if (afterVer > 0 && entryName.endsWith(".class")) {
+            var internal = entryName.substring(afterVer + 1, entryName.length() - 6);
+            if (!internal.isEmpty()) {
+                Exclusions.TRIM.addClass(internal);
+                count++;
+            }
+        }
+        if (bytes != null && bytes.length >= 10
+                && (bytes[0] & 0xFF) == 0xCA && (bytes[1] & 0xFF) == 0xFE
+                && (bytes[2] & 0xFF) == 0xBA && (bytes[3] & 0xFF) == 0xBE) {
+            try {
+                var cn = dev.kxwie.studios.kiwiguard.utils.ClassUtils.readClass(bytes);
+                if (cn.superName != null) Exclusions.TRIM.addClass(cn.superName);
+                if (cn.interfaces != null) cn.interfaces.forEach(Exclusions.TRIM::addClass);
+                if (cn.methods != null) {
+                    for (var m : cn.methods) {
+                        if (m.instructions == null) continue;
+                        for (var insn : m.instructions) {
+                            if (insn instanceof org.objectweb.asm.tree.MethodInsnNode mi) {
+                                Exclusions.TRIM.addClass(mi.owner);
+                                Exclusions.TRIM.addMethod(mi.owner + "." + mi.name + mi.desc);
+                            } else if (insn instanceof org.objectweb.asm.tree.FieldInsnNode fi) {
+                                Exclusions.TRIM.addClass(fi.owner);
+                                Exclusions.TRIM.addField(fi.owner + "." + fi.name + fi.desc);
+                            } else if (insn instanceof org.objectweb.asm.tree.TypeInsnNode ti) {
+                                Exclusions.TRIM.addClass(ti.desc);
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
         }
         return count;
     }

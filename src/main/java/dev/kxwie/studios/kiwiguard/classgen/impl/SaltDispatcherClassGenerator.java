@@ -53,12 +53,13 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
 
             var list = new InsnBuilder();
             if(c.hasFirstInitializerClass() && c.getFirstInitializerClass().hasSalt()) {
-                
+                long initHash = hash(c.getFirstInitializerClass().name().replace('/', '.'));
                 list.label(new LabelNode())
                         .method(INVOKESTATIC, "java/lang/invoke/MethodHandles", "lookup", "()Ljava/lang/invoke/MethodHandles$Lookup;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                         .method(INVOKEVIRTUAL, "java/lang/invoke/MethodHandles$Lookup", "lookupClass", "()Ljava/lang/Class;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                         
                         ._int(fakeValues.get(c)).addProps(context, Property.IGNORE_INTEGER)
+                        ._long(initHash).addProps(context, Property.IGNORE_INTEGER)
                         .method(INVOKESTATIC, clazz.name(), retrieverOrder.name(), retrieverOrder.desc()).addProps(context, Property.IGNORE_REF_OBFUSCATION)
                         .add(c.salt().store());
             } else {
@@ -100,65 +101,39 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
     }
 
     private JMethod createOrderedRetrieverMethod(Context context, JField classValues, JField initializedValues, JMethod hasher) {
-        var desc = "(Ljava/lang/Object;I)I";
+        var desc = "(Ljava/lang/Object;IJ)I";
         var method = clazz.createMethod(PUBLIC_STATIC, context.dictionary().newMethodName(clazz, desc), desc);
 
         var objLocal = method.allocVar();
         var nLocal = method.allocVar(Type.INT_TYPE);
+        var initHashLocal = method.allocVar(Type.LONG_TYPE);
 
-        var traces = method.allocVar();
-        var idxVar = method.allocVar(Type.INT_TYPE);
         var callerSalt = method.allocVar(Type.INT_TYPE);
         var foundVal = method.allocVar();
         var hash = method.allocVar(Type.INT_TYPE);
 
-        var loopLabel = new LabelNode();
-        var nextLabel = new LabelNode();
-        var doneLoop = new LabelNode();
+        var doneLookup = new LabelNode();
 
         var body = new InsnBuilder(method.insns());
         body.add(new LabelNode())
-                .type(NEW, "java/lang/Throwable")
-                .dup()
-                .method(INVOKESPECIAL, "java/lang/Throwable", "<init>", "()V")
-                .method(INVOKEVIRTUAL, "java/lang/Throwable", "getStackTrace", "()[Ljava/lang/StackTraceElement;")
-                ._var(ASTORE, traces)
-
                 ._int(0)
                 ._var(ISTORE, callerSalt)
-                ._int(1)
-                ._var(ISTORE, idxVar)
-
-                .label(loopLabel)
-                ._var(ILOAD, idxVar)
-                ._var(ALOAD, traces)
-                .arraylength()
-                .jump(IF_ICMPGE, doneLoop)
 
                 .field(GETSTATIC, clazz.name(), initializedValues.name(), initializedValues.desc())
-                ._var(ALOAD, traces)
-                ._var(ILOAD, idxVar)
-                .aaload()
-                .method(INVOKEVIRTUAL, "java/lang/StackTraceElement", "getClassName", "()Ljava/lang/String;")
-                .method(INVOKESTATIC, clazz.name(), hasher.name(), hasher.desc())
+                ._var(LLOAD, initHashLocal)
                 .method(INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;")
                 .method(INVOKEINTERFACE, "java/util/Map", "get", "(Ljava/lang/Object;)Ljava/lang/Object;")
                 ._var(ASTORE, foundVal)
 
                 ._var(ALOAD, foundVal)
-                .jump(IFNULL, nextLabel)
+                .jump(IFNULL, doneLookup)
 
                 ._var(ALOAD, foundVal)
                 .type(CHECKCAST, "java/lang/Integer")
                 .method(INVOKEVIRTUAL, "java/lang/Integer", "intValue", "()I")
                 ._var(ISTORE, callerSalt)
-                ._goto(doneLoop)
 
-                .label(nextLabel)
-                .iinc(idxVar, 1)
-                ._goto(loopLabel)
-
-                .label(doneLoop)
+                .label(doneLookup)
                 .field(GETSTATIC, clazz.name(), classValues.name(), classValues.desc())
                 ._var(ALOAD, objLocal)
                 .type(CHECKCAST, "java/lang/Class")

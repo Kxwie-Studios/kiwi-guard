@@ -184,6 +184,17 @@ public class ASMUtils implements Opcodes {
                         appendDesc = "(F)Ljava/lang/StringBuilder;";
                     } else if (cst instanceof Double) {
                         appendDesc = "(D)Ljava/lang/StringBuilder;";
+                    } else if (cst instanceof org.objectweb.asm.ConstantDynamic cd) {
+                        String d = cd.getDescriptor();
+                        if ("B".equals(d) || "S".equals(d) || "I".equals(d)) {
+                            appendDesc = "(I)Ljava/lang/StringBuilder;";
+                        } else if ("J".equals(d) || "F".equals(d) || "D".equals(d) || "Z".equals(d) || "C".equals(d)) {
+                            appendDesc = "(" + d + ")Ljava/lang/StringBuilder;";
+                        } else if ("Ljava/lang/String;".equals(d)) {
+                            appendDesc = "(Ljava/lang/String;)Ljava/lang/StringBuilder;";
+                        } else {
+                            appendDesc = "(Ljava/lang/Object;)Ljava/lang/StringBuilder;";
+                        }
                     } else {
                         appendDesc = "(Ljava/lang/Object;)Ljava/lang/StringBuilder;";
                     }

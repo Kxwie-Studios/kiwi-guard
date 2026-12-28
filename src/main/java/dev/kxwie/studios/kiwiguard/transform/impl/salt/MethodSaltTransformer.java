@@ -142,6 +142,18 @@ public class MethodSaltTransformer extends Transformer {
         var impacted = impactedClasses(context, clazz, method);
         var salt = findOrGenerateSalt(method, impacted, rng);
 
+        for (var memberClass : impacted) {
+            var opt = memberClass.findMethod(method.name(), method.desc());
+            if (opt.isEmpty())
+                continue;
+            var member = opt.get();
+            if (!saltedMethods.add(member))
+                continue;
+
+            member.removeAccessFlags(ACC_VARARGS);
+            member.makeSalt(salt, -1);
+        }
+
         for (var member : method.tree()) {
             if (!saltedMethods.add(member))
                 continue;
@@ -241,6 +253,10 @@ public class MethodSaltTransformer extends Transformer {
 
     private Set<JClass> impactedClasses(Context context, JClass clazz, JMethod method) {
         var classes = new LinkedHashSet<JClass>();
+        if (method.isPrivate() || method.isStatic() || method.isSpecial()) {
+            classes.add(clazz);
+            return classes;
+        }
         var queue = new java.util.ArrayDeque<JClass>();
         classes.add(clazz);
         queue.add(clazz);

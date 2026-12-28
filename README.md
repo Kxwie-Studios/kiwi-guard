@@ -35,7 +35,7 @@ The repository includes the Maven Wrapper, so a local Maven installation is not 
 .\mvnw.cmd package
 ```
 
-This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fabric/Quilt/Mixin/Forge/NeoForge/SPI mod verification, and Java 17+ `sealed`/`record`/Multi-Release/serialization checks) and outputs a shaded JAR at `target/kiwi-guard-2.4.0.jar`.
+This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fabric/Quilt/Mixin/Forge/NeoForge/SPI mod verification, and Java 17+ `sealed`/`record`/Multi-Release/serialization checks) and outputs a shaded JAR at `target/kiwi-guard-2.5.0.jar`.
 
 ```bash
 ./mvnw test
@@ -46,8 +46,8 @@ This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fab
 ### Direct CLI Mode (no config file required)
 
 ```bash
-java -jar kiwi-guard-2.4.0.jar --in=app.jar --out=app-obf.jar --preset=strong --mapOut=proguard.map --verify
-java -jar kiwi-guard-2.4.0.jar --retrace=proguard.map --trace=crash.log
+java -jar kiwi-guard-2.5.0.jar --in=app.jar --out=app-obf.jar --preset=strong --mapOut=proguard.map --verify
+java -jar kiwi-guard-2.5.0.jar --retrace=proguard.map --trace=crash.log
 ```
 
 Available presets: `standard` (default), `strong`, and `mod` (Fabric/Quilt/Mixin/Forge safe).
@@ -57,8 +57,8 @@ Available presets: `standard` (default), `strong`, and `mod` (Fabric/Quilt/Mixin
 Generate a starter `workspace/config.json` and `workspace/exclusions.json`, or edit your own:
 
 ```bash
-java -jar kiwi-guard-2.4.0.jar --init
-java -jar kiwi-guard-2.4.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
+java -jar kiwi-guard-2.5.0.jar --init
+java -jar kiwi-guard-2.5.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
 ```
 
 ### CLI Options

@@ -23,6 +23,14 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 public class TrimTransformer extends Transformer {
+    private static final Set<String> SERIALIZATION_METHODS = Set.of(
+            "writeObject(Ljava/io/ObjectOutputStream;)V",
+            "readObject(Ljava/io/ObjectInputStream;)V",
+            "readObjectNoData()V",
+            "writeReplace()Ljava/lang/Object;",
+            "readResolve()Ljava/lang/Object;"
+    );
+
     private final Setting<Boolean> classes = setting("classes", true);
     private final Setting<Boolean> fields = setting("fields", true);
     private final Setting<Boolean> methods = setting("methods", true);
@@ -96,6 +104,9 @@ public class TrimTransformer extends Transformer {
         if(method.owner().isRecord())
             return false;
 
+        if(SERIALIZATION_METHODS.contains(method.name() + method.desc()))
+            return false;
+
         if(!method.tree().isEmpty())
             return false;
 
@@ -108,6 +119,9 @@ public class TrimTransformer extends Transformer {
             return false;
 
         if (field.name().equals("serialVersionUID") && field.desc().equals("J"))
+            return false;
+
+        if (field.name().equals("serialPersistentFields") && field.desc().equals("[Ljava/io/ObjectStreamField;"))
             return false;
 
         if (field.value() != null && field.isStatic() && field.isFinal())

@@ -63,10 +63,10 @@ public class Context {
     private Context() {
         this.dictionaryString = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
         this.watermark = ""; 
-        this.classes = new HashMap<>();
-        this.artificials = new HashMap<>();
-        this.libraries = new HashMap<>();
-        this.excluded = new HashMap<>();
+        this.classes = new java.util.LinkedHashMap<>();
+        this.artificials = new java.util.LinkedHashMap<>();
+        this.libraries = new java.util.LinkedHashMap<>();
+        this.excluded = new java.util.LinkedHashMap<>();
         this.transformers = new ArrayList<>();
 
         this.resourceHandler    = new ResourceHandler(this);
@@ -140,7 +140,10 @@ public class Context {
             throw new IllegalArgumentException("Input file `" + input + "` does not exist");
 
         try (var zip = new ZipFile(file)) {
-            for(var entry : zip.stream().toList()) {
+            var entries = zip.stream()
+                    .sorted(java.util.Comparator.comparing(ZipEntry::getName))
+                    .toList();
+            for(var entry : entries) {
                 if(entry.isDirectory())
                     continue;
 
@@ -362,9 +365,20 @@ public class Context {
         return artificials.containsKey(internal);
     }
 
+    public boolean hasModuleDescriptor() {
+        for (var c : classes.values()) {
+            if (c.isModule()) return true;
+        }
+        for (var c : excluded.values()) {
+            if (c.isModule()) return true;
+        }
+        return false;
+    }
+
     public JClass createClass(String superName, int access) {
         var _node = new ClassNode();
-        _node.name = dictionary.newClassName();
+        String pkg = hasModuleDescriptor() ? "kg/internal/" : "";
+        _node.name = dictionary.newClassName(pkg);
         _node.superName = superName;
         _node.access = access;
         _node.version = version;

@@ -64,6 +64,42 @@ public class ResourceHandler {
             return;
         }
 
+        if (name.startsWith("META-INF/versions/") && name.endsWith(".class") && !name.endsWith("/module-info.class")) {
+            writeMultiReleaseClass(jos, name, bytes);
+            return;
+        }
+
+        jos.putNextEntry(new ZipEntry(name));
+        jos.write(bytes);
+        jos.closeEntry();
+    }
+
+    private void writeMultiReleaseClass(JarOutputStream jos, String name, byte[] bytes) throws IOException {
+        if (bytes != null && bytes.length >= 10
+                && (bytes[0] & 0xFF) == 0xCA && (bytes[1] & 0xFF) == 0xFE
+                && (bytes[2] & 0xFF) == 0xBA && (bytes[3] & 0xFF) == 0xBE) {
+            try {
+                var reader = new org.objectweb.asm.ClassReader(bytes);
+                var writer = new org.objectweb.asm.ClassWriter(0);
+                var remapper = new dev.kxwie.studios.kiwiguard.context.asm.RemapperImpl();
+                reader.accept(new org.objectweb.asm.commons.ClassRemapper(writer, remapper), 0);
+                int afterVer = name.indexOf('/', "META-INF/versions/".length());
+                String outName = name;
+                if (afterVer > 0) {
+                    String prefix = name.substring(0, afterVer + 1);
+                    String origInternal = name.substring(afterVer + 1, name.length() - 6);
+                    String mapped = remapper.map(origInternal);
+                    if (mapped != null && !mapped.isEmpty()) {
+                        outName = prefix + mapped + ".class";
+                    }
+                }
+                jos.putNextEntry(new ZipEntry(outName));
+                jos.write(writer.toByteArray());
+                jos.closeEntry();
+                return;
+            } catch (Exception ignored) {
+            }
+        }
         jos.putNextEntry(new ZipEntry(name));
         jos.write(bytes);
         jos.closeEntry();

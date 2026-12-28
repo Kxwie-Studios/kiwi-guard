@@ -289,28 +289,44 @@ public class ReferenceObfuscationTransformer extends Transformer {
 
     private static boolean isUnsafeVirtualOrPrivate(Context context, JClass caller, MethodInsnNode call) {
         if (!context.hasClass(call.owner))
-            return false;
+            return true;
         var owner = context.forName(call.owner);
         var target = owner.findMethodFull(context, call.name, call.desc);
         if (target == null)
-            return false;
+            return true;
         if (target.isPrivate())
             return true;
         var declaring = target.owner().name();
-        return target.isProtected() && !caller.name().equals(declaring);
+        if (target.isProtected() && !caller.name().equals(declaring))
+            return true;
+        if (!target.isPublic() && !target.isProtected() && !samePackage(caller.name(), declaring))
+            return true;
+        return false;
     }
 
     private static boolean isPrivateCrossClassField(Context context, JClass caller, FieldInsnNode field) {
         if (!context.hasClass(field.owner))
-            return false;
+            return true;
         var owner = context.forName(field.owner);
         var target = owner.findFieldFull(context, field.name, field.desc);
         if (target == null)
-            return false;
+            return true;
         var declaring = target.owner().name();
         if (target.isPrivate() && !caller.name().equals(declaring))
             return true;
-        return target.isProtected() && !caller.name().equals(declaring);
+        if (target.isProtected() && !caller.name().equals(declaring))
+            return true;
+        if (!target.isPublic() && !target.isProtected() && !samePackage(caller.name(), declaring))
+            return true;
+        return false;
+    }
+
+    private static boolean samePackage(String a, String b) {
+        int sa = a.lastIndexOf('/');
+        int sb = b.lastIndexOf('/');
+        if (sa != sb)
+            return false;
+        return sa < 0 || a.regionMatches(0, b, 0, sa);
     }
 
     private char[] getChars(Random rng) {

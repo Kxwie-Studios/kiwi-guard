@@ -13,10 +13,10 @@ import java.util.regex.Pattern;
 
 public final class ProguardRetracer {
     private static final Pattern FRAME_PATTERN = Pattern.compile(
-            "^(\\s*at\\s+)([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^)]*)\\)(.*)$"
+            "^(\\s*at\\s+(?:[A-Za-z0-9_.$@/-]+/)?)([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^)]*)\\)(.*)$"
     );
     private static final Pattern HEADER_CLASS_PATTERN = Pattern.compile(
-            "^((?:Caused by:\\s+)?)(?:([A-Za-z0-9_.$]+)(:.*|$))$"
+            "^((?:Caused by:\\s+|Suppressed:\\s+|Exception in thread \"[^\"]*\"\\s+)?)(?:([A-Za-z0-9_.$]+)(:.*|$))$"
     );
 
     private final Map<String, String> obfToOrigClass = new HashMap<>();
@@ -101,9 +101,11 @@ public final class ProguardRetracer {
             int dollar = simpleOrig.indexOf('$');
             if (dollar > 0)
                 simpleOrig = simpleOrig.substring(0, dollar);
-            var newSource = source.contains(":")
-                    ? simpleOrig + ".java" + source.substring(source.indexOf(':'))
-                    : simpleOrig + ".java";
+            var newSource = "Native Method".equals(source) || "Unknown Source".equals(source)
+                    ? source
+                    : (source.contains(":")
+                        ? simpleOrig + ".java" + source.substring(source.indexOf(':'))
+                        : simpleOrig + ".java");
             return prefix + origClass + "." + origMethod + "(" + newSource + ")" + suffix;
         }
 

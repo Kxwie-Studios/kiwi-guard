@@ -153,9 +153,24 @@ public class MethodRenameTransformer extends Transformer {
     }
 
     private Set<JClass> impactedClasses(Context context, JClass clazz, JMethod method) {
-        var classes = new HashSet<JClass>();
+        var classes = new java.util.LinkedHashSet<JClass>();
         if (method.isPrivate() || method.isSpecial()) {
             classes.add(clazz);
+            return classes;
+        }
+
+        if (method.isStatic()) {
+            var queue = new ArrayDeque<JClass>();
+            classes.add(clazz);
+            queue.add(clazz);
+            while (!queue.isEmpty()) {
+                var current = queue.poll();
+                for (var child : current.children()) {
+                    if (child.findMethod(method.name(), method.desc()).isEmpty() && classes.add(child)) {
+                        queue.add(child);
+                    }
+                }
+            }
             return classes;
         }
 
