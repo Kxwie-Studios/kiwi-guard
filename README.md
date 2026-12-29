@@ -35,7 +35,7 @@ The repository includes the Maven Wrapper, so a local Maven installation is not 
 .\mvnw.cmd package
 ```
 
-This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fabric/Quilt/Mixin/Forge/NeoForge/SPI mod verification, and Java 17+ `sealed`/`record`/Multi-Release/serialization checks) and outputs a shaded JAR at `target/kiwi-guard-2.5.0.jar`.
+This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fabric/Quilt/Mixin/Forge/NeoForge/SPI mod verification, and Java 17+ `sealed`/`record`/Multi-Release/serialization checks) and outputs a shaded JAR at `target/kiwi-guard-2.6.0.jar`.
 
 ```bash
 ./mvnw test
@@ -46,8 +46,8 @@ This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fab
 ### Direct CLI Mode (no config file required)
 
 ```bash
-java -jar kiwi-guard-2.5.0.jar --in=app.jar --out=app-obf.jar --preset=strong --mapOut=proguard.map --verify
-java -jar kiwi-guard-2.5.0.jar --retrace=proguard.map --trace=crash.log
+java -jar kiwi-guard-2.6.0.jar --in=app.jar --out=app-obf.jar --preset=strong --mapOut=proguard.map --verify
+java -jar kiwi-guard-2.6.0.jar --retrace=proguard.map --trace=crash.log
 ```
 
 Available presets: `standard` (default), `strong`, and `mod` (Fabric/Quilt/Mixin/Forge safe).
@@ -57,8 +57,8 @@ Available presets: `standard` (default), `strong`, and `mod` (Fabric/Quilt/Mixin
 Generate a starter `workspace/config.json` and `workspace/exclusions.json`, or edit your own:
 
 ```bash
-java -jar kiwi-guard-2.5.0.jar --init
-java -jar kiwi-guard-2.5.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
+java -jar kiwi-guard-2.6.0.jar --init
+java -jar kiwi-guard-2.6.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
 ```
 
 ### CLI Options
@@ -133,24 +133,35 @@ After a run finishes, Kiwi Guard exports mappings to both `workspace/mappings/la
 | `renameFields` | `preserveRecordNames`, `renameEnumConstants`, `prefix`, `shuffle` | Renames fields across class hierarchies; preserves Java record names and `ACC_ENUM` constants by default |
 | `renameMethods` | `prefix`, `shuffle` | Renames methods across inheritance trees, preserving library overrides, record accessors, and `LambdaMetafactory` SAM names |
 | `renameClasses` | `prefix`, `randomize`, `widenAccess` | Renames classes while preserving bidirectional `NestHost`/`NestMembers` and Java 17+ `sealed`/`PermittedSubclasses` package affinity, skips `module-info.class`, widens access safely, and remaps `MANIFEST.MF`, `fabric.mod.json`, and `META-INF/services/*` |
-| `localNames` | — | Clears `LocalVariableTable` and method parameter metadata |
+| `localNames` | none | Clears `LocalVariableTable` and method parameter metadata |
 | `lineNumbers` | `remove` | Strips line number tables (`true`) or randomizes line numbers (`false`) |
-| `methodSalting` | — | Injects an `int` salt parameter propagated across call sites while preserving serialization hooks and record accessors |
+| `methodSalting` | none | Injects an `int` salt parameter propagated across call sites while preserving serialization hooks and record accessors |
 | `classSalting` | `unifyAccess` | Adds per-class runtime salt fields initialized via a chunked dispatcher with dynamic init-order lookup |
-| `methodParameterObfuscate` | — | Appends an actively checked `int` parameter bound to call sites via salt masks |
-| `fixConstants` | — | Moves `ConstantValue` static field initializers into `<clinit>` so later passes can encrypt them |
-| `integerEncrypt` | — | Encrypts integer pushes into a class-scoped packed array unpacked at `<clinit>` |
+| `methodParameterObfuscate` | none | Appends an actively checked `int` parameter bound to call sites via salt masks |
+| `fixConstants` | none | Moves `ConstantValue` static field initializers into `<clinit>` so later passes can encrypt them |
+| `integerEncrypt` | none | Encrypts integer pushes into a class-scoped packed array unpacked at `<clinit>` |
 | `obfuscateNumbers` | `longs`, `floats`, `doubles` | Obfuscates `long`, `float`, and `double` constants using salt-coupled XOR masks and raw-bit conversions |
 | `encryptStrings` | `translateConcat`, `minLength`, `mode`, `useCondy` | Translates `StringConcatFactory` indys and encrypts strings (`mixed`, `default`, `xor`, `aes`, `condy`) with cached caller-bound decryptors, Java 11+ `ConstantDynamic` loading, and salt-masked AES key/IV reconstruction |
 | `obfuscateArithmetic` | `density`, `longs`, `nested`, `iinc` | Rewrites `int`/`long` bitwise/arithmetic ops and `IINC` into bit-exact nested & affine Mixed Boolean-Arithmetic (MBA) identities |
 | `obfuscateSwitches` | `decoys` | Rewrites `TABLESWITCH`/`LOOKUPSWITCH` tables into salted bijective `(v * oddMul) ^ mask` `LOOKUPSWITCH` tables with decoy trampolines |
 | `controlFlowFlatten` | `useSalt` | Routes blocks with matching stack frames through a `LOOKUPSWITCH` dispatcher |
-| `controlFlowShuffle` | — | Reorders basic blocks in methods without try-catch tables and repairs fall-through jumps |
+| `controlFlowShuffle` | none | Reorders basic blocks in methods without try-catch tables and repairs fall-through jumps |
 | `bogusJumps` | `density` | Inserts salt- or live-local-seeded opaque predicates with diverging `IllegalStateException` dead traps |
-| `exceptionFlow` | — | Attaches bogus `TryCatchBlockNode` ranges backed by out-of-range rethrow handlers |
-| `cleanDeadCode` | — | Removes unreachable instructions and prunes dead try-catch entries |
+| `exceptionFlow` | none | Attaches bogus `TryCatchBlockNode` ranges backed by out-of-range rethrow handlers |
+| `cleanDeadCode` | none | Removes unreachable instructions and prunes dead try-catch entries |
 | `referenceObfuscate` | `autoTargetInternal` | Rewrites matched (or auto-targeted internal) safe method and field accesses to `invokedynamic` with XOR-encrypted target descriptors |
 | `stripMetadata` | `stripSourceFile`, `stripSignatures`, `stripInnerClasses`, `markSynthetic` | Strips debug/identifying attributes and marks obfuscated members `ACC_SYNTHETIC` |
+
+## Benchmark
+
+Measured with `python scripts/benchmark.py` (2,000,000 iterations of a switch + arithmetic + string workload on JDK 21, verified with `--verify` and matching output checksum across all presets):
+
+| Preset | Output JAR | Throughput | Obfuscate + Verify |
+| :--- | :---: | :---: | :---: |
+| `baseline` | 1,433 B | 2.81 ns/op | - |
+| `mod` | 3,143 B | 5.86 ns/op | 220 ms |
+| `standard` | 4,704 B | 9.07 ns/op | 247 ms |
+| `strong` | 6,979 B | 10.02 ns/op | 283 ms |
 
 ## Framework & Mod Protection (`autoProtectFrameworks`)
 
@@ -162,4 +173,4 @@ Enabled by default (`"autoProtectFrameworks": true`), Kiwi Guard automatically s
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

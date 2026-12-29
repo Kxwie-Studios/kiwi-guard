@@ -18,9 +18,28 @@ public final class ProguardRetracer {
     private static final Pattern HEADER_CLASS_PATTERN = Pattern.compile(
             "^((?:Caused by:\\s+|Suppressed:\\s+|Exception in thread \"[^\"]*\"\\s+)?)(?:([A-Za-z0-9_.$]+)(:.*|$))$"
     );
+    private static final Pattern LINE_PREFIX_PATTERN = Pattern.compile("^(\\d+):(\\d+):(.*)$");
+    private static final Pattern ORIG_RANGE_SUFFIX = Pattern.compile("^(.*\\))(?::(\\d+)(?::(\\d+))?)$");
+
+    private record MethodEntry(String origName, int obfStart, int obfEnd, int origStart, int origEnd) {
+        boolean matchesLine(int line) {
+            return line > 0 && obfStart > 0 && obfEnd >= obfStart && line >= obfStart && line <= obfEnd;
+        }
+
+        int remapLine(int obfLine) {
+            if (origStart <= 0 || obfStart <= 0) {
+                return obfLine;
+            }
+            int mapped = origStart + (obfLine - obfStart);
+            if (origEnd >= origStart && mapped > origEnd) {
+                return origEnd;
+            }
+            return mapped;
+        }
+    }
 
     private final Map<String, String> obfToOrigClass = new HashMap<>();
-    private final Map<String, Map<String, Set<String>>> obfToOrigMethods = new HashMap<>();
+    private final Map<String, Map<String, List<MethodEntry>>> obfToOrigMethods = new HashMap<>();
 
     public static ProguardRetracer load(Path mapFile) throws IOException {
         return parse(Files.readString(mapFile));
@@ -52,6 +71,25 @@ public final class ProguardRetracer {
                     continue;
                 var lhs = trimmed.substring(0, arrow).trim();
                 var obfMember = trimmed.substring(arrow + 4).trim();
+
+                int obfStart = -1;
+                int obfEnd = -1;
+                var lpMatch = LINE_PREFIX_PATTERN.matcher(lhs);
+                if (lpMatch.matches()) {
+                    obfStart = Integer.parseInt(lpMatch.group(1));
+                    obfEnd = Integer.parseInt(lpMatch.group(2));
+                    lhs = lpMatch.group(3).trim();
+                }
+
+                int origStart = obfStart;
+                int origEnd = obfEnd;
+                var suffixMatch = ORIG_RANGE_SUFFIX.matcher(lhs);
+                if (suffixMatch.matches()) {
+                    lhs = suffixMatch.group(1);
+                    origStart = Integer.parseInt(suffixMatch.group(2));
+                    origEnd = suffixMatch.group(3) != null ? Integer.parseInt(suffixMatch.group(3)) : origStart;
+                }
+
                 int lparen = lhs.indexOf('(');
                 if (lparen > 0) {
                     int spaceBeforeName = lhs.lastIndexOf(' ', lparen);
@@ -59,8 +97,8 @@ public final class ProguardRetracer {
                         var origMethod = lhs.substring(spaceBeforeName + 1, lparen).trim();
                         retracer.obfToOrigMethods
                                 .computeIfAbsent(currentObfClass, k -> new HashMap<>())
-                                .computeIfAbsent(obfMember, k -> new LinkedHashSet<>())
-                                .add(origMethod);
+                                .computeIfAbsent(obfMember, k -> new ArrayList<>())
+                                .add(new MethodEntry(origMethod, obfStart, obfEnd, origStart, origEnd));
                     }
                 }
             }
@@ -77,6 +115,18 @@ public final class ProguardRetracer {
         return String.join("\n", out);
     }
 
+    private static int parseFrameLine(String source) {
+        int colon = source.lastIndexOf(':');
+        if (colon < 0 || colon + 1 >= source.length()) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(source.substring(colon + 1).trim());
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
     public String retraceLine(String line) {
         var fm = FRAME_PATTERN.matcher(line);
         if (fm.matches()) {
@@ -90,10 +140,35 @@ public final class ProguardRetracer {
             if (origClass == null)
                 return line;
 
-            var methods = obfToOrigMethods.getOrDefault(obfClass, Map.of()).get(obfMethod);
-            var origMethod = (methods == null || methods.isEmpty())
-                    ? obfMethod
-                    : String.join("|", methods);
+            int frameLine = parseFrameLine(source);
+            var entries = obfToOrigMethods.getOrDefault(obfClass, Map.of()).get(obfMethod);
+            Set<String> matchedNames = new LinkedHashSet<>();
+            int remappedLine = frameLine;
+
+            if (entries != null && !entries.isEmpty()) {
+                if (frameLine > 0) {
+                    List<MethodEntry> lineHits = new ArrayList<>();
+                    for (var entry : entries) {
+                        if (entry.matchesLine(frameLine)) {
+                            lineHits.add(entry);
+                        }
+                    }
+                    if (!lineHits.isEmpty()) {
+                        for (var hit : lineHits) {
+                            matchedNames.add(hit.origName());
+                        }
+                        if (lineHits.size() == 1) {
+                            remappedLine = lineHits.get(0).remapLine(frameLine);
+                        }
+                    }
+                }
+                if (matchedNames.isEmpty()) {
+                    for (var entry : entries) {
+                        matchedNames.add(entry.origName());
+                    }
+                }
+            }
+            var origMethod = matchedNames.isEmpty() ? obfMethod : String.join("|", matchedNames);
 
             var simpleOrig = origClass.contains(".")
                     ? origClass.substring(origClass.lastIndexOf('.') + 1)
@@ -103,9 +178,11 @@ public final class ProguardRetracer {
                 simpleOrig = simpleOrig.substring(0, dollar);
             var newSource = "Native Method".equals(source) || "Unknown Source".equals(source)
                     ? source
-                    : (source.contains(":")
-                        ? simpleOrig + ".java" + source.substring(source.indexOf(':'))
-                        : simpleOrig + ".java");
+                    : (remappedLine > 0
+                        ? simpleOrig + ".java:" + remappedLine
+                        : (source.contains(":")
+                            ? simpleOrig + ".java" + source.substring(source.indexOf(':'))
+                            : simpleOrig + ".java"));
             return prefix + origClass + "." + origMethod + "(" + newSource + ")" + suffix;
         }
 

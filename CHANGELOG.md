@@ -1,5 +1,22 @@
 # Changelog
 
+## v2.6.0
+
+### Added
+- **Line-Number Range ProGuard Export & Disambiguated Retracing**: `JMethod` captures original line-number ranges before stripping, `ProguardMappingExport` writes `start:end:` line ranges into `proguard.map`, and `ProguardRetracer` matches stack-frame line numbers to disambiguate `aggressiveOverload` method collisions instead of emitting `foo|bar|baz`.
+- **Thread-Isolated `Mappings` and `Exclusions` State**: backed `Mappings` and `Exclusions` enum storage with `ThreadLocal` buckets so concurrent or repeated `Context` runs never bleed rules or renamed symbols across threads.
+- **Reproducible Benchmark Harness & Release Workflow**: added `scripts/benchmark.py` (measuring JAR size and ns/op throughput across `baseline`, `mod`, `standard`, and `strong` presets) and `.github/workflows/release.yml`.
+
+### Fixed
+- **Dynamic Version Sourcing (`KiwiGuardInfo`)**: reads the version from JAR `Implementation-Version` and Maven-filtered `kiwiguard-version.properties`, eliminating stale version mismatches in `UpdateChecker`.
+- **Kiwi Native `v1.4.0+` Interop (`FrameworkGuard`)**: protects relocated `dev/kxwie/studios/kiwinative/rt_*` loader packages alongside `dev/kxwie/studios/kiwinative/loader/`.
+- Synced `workspace/config.json` with `README.md` (`autoProtectFrameworks`, `renameEnumConstants`, `autoTargetInternal`) and removed 11 unused legacy scratch test files under `src/test/java/dev/test/`.
+
+## v2.5.0
+
+### Added
+- Preserved Java serialization hooks (`writeObject`, `readObject`, `serialPersistentFields`) during `TrimTransformer`, avoided unnamed root packages in JPMS module JARs, remapped Multi-Release `META-INF/versions/*` overrides to match renamed root classes, and updated `ProguardRetracer` for JDK 9+ module/classloader stack frames and `Native Method` frames.
+
 ## v2.4.0
 
 ### Added

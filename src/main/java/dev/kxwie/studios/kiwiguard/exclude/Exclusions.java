@@ -4,7 +4,6 @@ import dev.kxwie.studios.kiwiguard.tree.impl.JClass;
 import dev.kxwie.studios.kiwiguard.tree.impl.JField;
 import dev.kxwie.studios.kiwiguard.tree.impl.JMethod;
 
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -36,27 +35,25 @@ public enum Exclusions {
     BOGUS_JUMP("bogusJumps", true, false, true),
     EXCEPTION_FLOW("exceptionFlow", true, false, true),
     CLEAN_DEAD_CODE("cleanDeadCode", true, false, true),
-    STRIP_METADATA("stripMetadata", true, true, true)
+    STRIP_METADATA("stripMetadata", true, true, true);
 
-    ;
+    private static final class Bucket {
+        final Set<Exclusion> classExclusions = new HashSet<>();
+        final Set<Exclusion> fieldExclusions = new HashSet<>();
+        final Set<Exclusion> methodExclusions = new HashSet<>();
+    }
 
     private final boolean excludesClass, excludesField, excludesMethod;
     private final String key;
     private final String[] aliases;
-
-    private final Set<Exclusion> classExclusions, fieldExclusions, methodExclusions;
+    private final ThreadLocal<Bucket> bucket = ThreadLocal.withInitial(Bucket::new);
 
     Exclusions(String key, boolean excludesClass, boolean excludesField, boolean excludesMethod, String... aliases) {
         this.key = key;
         this.aliases = aliases;
-
         this.excludesClass = excludesClass;
         this.excludesField = excludesField;
         this.excludesMethod = excludesMethod;
-
-        this.classExclusions = new HashSet<>();
-        this.fieldExclusions = new HashSet<>();
-        this.methodExclusions = new HashSet<>();
     }
 
     public static Exclusions fromKey(String key) {
@@ -99,10 +96,9 @@ public enum Exclusions {
     }
 
     public boolean excluded(JClass clazz) {
-        var match = evaluate(classExclusions, clazz.originalName());
-
-        if(this == GLOBAL) return match;
-        else return match || GLOBAL.excluded(clazz);
+        var match = evaluate(bucket.get().classExclusions, clazz.originalName());
+        if (this == GLOBAL) return match;
+        return match || GLOBAL.excluded(clazz);
     }
 
     public boolean excluded(JField field) {
@@ -110,7 +106,7 @@ public enum Exclusions {
     }
 
     public boolean excluded(JClass clazz, JField field) {
-        return evaluate(fieldExclusions, clazz.originalName() + "." + field.simpleOriginalName());
+        return evaluate(bucket.get().fieldExclusions, clazz.originalName() + "." + field.simpleOriginalName());
     }
 
     public boolean excluded(JMethod method) {
@@ -118,13 +114,14 @@ public enum Exclusions {
     }
 
     public boolean excluded(JClass clazz, JMethod method) {
-        return evaluate(methodExclusions, clazz.originalName() + "." + method.simpleOriginalName());
+        return evaluate(bucket.get().methodExclusions, clazz.originalName() + "." + method.simpleOriginalName());
     }
 
     public void clear() {
-        classExclusions.clear();
-        fieldExclusions.clear();
-        methodExclusions.clear();
+        Bucket b = bucket.get();
+        b.classExclusions.clear();
+        b.fieldExclusions.clear();
+        b.methodExclusions.clear();
     }
 
     public static void clearAll() {
@@ -150,26 +147,26 @@ public enum Exclusions {
     }
 
     public void addMethod(String pattern) {
-        methodExclusions.add(new Exclusion(pattern));
+        bucket.get().methodExclusions.add(new Exclusion(pattern));
     }
 
     public void addField(String pattern) {
-        fieldExclusions.add(new Exclusion(pattern));
+        bucket.get().fieldExclusions.add(new Exclusion(pattern));
     }
 
     public void addClass(String pattern) {
-        classExclusions.add(new Exclusion(pattern));
+        bucket.get().classExclusions.add(new Exclusion(pattern));
     }
 
     public Set<Exclusion> classExclusions() {
-        return classExclusions;
+        return bucket.get().classExclusions;
     }
 
     public Set<Exclusion> fieldExclusions() {
-        return fieldExclusions;
+        return bucket.get().fieldExclusions;
     }
 
     public Set<Exclusion> methodExclusions() {
-        return methodExclusions;
+        return bucket.get().methodExclusions;
     }
 }

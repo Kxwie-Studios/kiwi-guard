@@ -61,13 +61,27 @@ public class ProguardMappingExport implements Writer {
                         .map(Type::getClassName)
                         .collect(Collectors.joining(","));
 
-                sb.append("    ")
-                        .append(retType)
+                int origStart = method.originalMinLine();
+                int origEnd = method.originalMaxLine();
+                int curStart = method.currentMinLine();
+                int curEnd = method.currentMaxLine();
+
+                sb.append("    ");
+                if (curStart > 0 && curEnd >= curStart) {
+                    sb.append(curStart).append(':').append(curEnd).append(':');
+                } else if (origStart > 0 && origEnd >= origStart) {
+                    sb.append(origStart).append(':').append(origEnd).append(':');
+                }
+                sb.append(retType)
                         .append(' ')
                         .append(method.originalName())
                         .append('(')
                         .append(argList)
-                        .append(") -> ")
+                        .append(')');
+                if (curStart > 0 && origStart > 0 && (curStart != origStart || curEnd != origEnd)) {
+                    sb.append(':').append(origStart).append(':').append(origEnd);
+                }
+                sb.append(" -> ")
                         .append(method.name())
                         .append('\n');
             }

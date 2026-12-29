@@ -32,6 +32,7 @@ public class JMethod implements IAccessFlags, ISaltable<MethodSalt>, IHierarchic
 
     private boolean library;
     private final String originalName, originalDesc;
+    private final int originalMinLine, originalMaxLine;
 
     private Set<JMethod> parents, children;
     private AbstractInsnNode safeInsn;
@@ -43,6 +44,19 @@ public class JMethod implements IAccessFlags, ISaltable<MethodSalt>, IHierarchic
         this.originalName = core.name;
         this.originalDesc = core.desc;
         this.seed = random.nextInt();
+
+        int minL = Integer.MAX_VALUE;
+        int maxL = -1;
+        if (core.instructions != null) {
+            for (var insn : core.instructions) {
+                if (insn instanceof LineNumberNode lnn && lnn.line > 0) {
+                    if (lnn.line < minL) minL = lnn.line;
+                    if (lnn.line > maxL) maxL = lnn.line;
+                }
+            }
+        }
+        this.originalMinLine = maxL >= 0 ? minL : -1;
+        this.originalMaxLine = maxL;
 
         this.setCore(core);
     }
@@ -70,6 +84,38 @@ public class JMethod implements IAccessFlags, ISaltable<MethodSalt>, IHierarchic
 
     public String originalDesc() {
         return originalDesc;
+    }
+
+    public int originalMinLine() {
+        return originalMinLine;
+    }
+
+    public int originalMaxLine() {
+        return originalMaxLine;
+    }
+
+    public int currentMinLine() {
+        int minL = Integer.MAX_VALUE;
+        if (core.instructions != null) {
+            for (var insn : core.instructions) {
+                if (insn instanceof LineNumberNode lnn && lnn.line > 0 && lnn.line < minL) {
+                    minL = lnn.line;
+                }
+            }
+        }
+        return minL == Integer.MAX_VALUE ? -1 : minL;
+    }
+
+    public int currentMaxLine() {
+        int maxL = -1;
+        if (core.instructions != null) {
+            for (var insn : core.instructions) {
+                if (insn instanceof LineNumberNode lnn && lnn.line > maxL) {
+                    maxL = lnn.line;
+                }
+            }
+        }
+        return maxL;
     }
 
     public int allocParameter(Type type) {

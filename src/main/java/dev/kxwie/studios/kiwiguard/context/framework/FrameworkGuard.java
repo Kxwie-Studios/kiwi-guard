@@ -125,7 +125,8 @@ public final class FrameworkGuard {
                 continue;
             }
 
-            if (clazz.originalName().startsWith("dev/kxwie/studios/kiwinative/loader/")) {
+            if (clazz.originalName().startsWith("dev/kxwie/studios/kiwinative/loader/")
+                    || clazz.originalName().startsWith("dev/kxwie/studios/kiwinative/rt_")) {
                 protectMixinPattern(clazz.originalName());
                 protectedClasses++;
                 continue;
