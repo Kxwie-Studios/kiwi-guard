@@ -55,12 +55,30 @@ public final class VmRuntimeGenerator implements Opcodes {
                 context.dictionary().newFieldName(vm, "[Ljava/lang/invoke/MethodHandle;"), "[Ljava/lang/invoke/MethodHandle;");
         var swField = vm.createField(ACC_PRIVATE | ACC_STATIC | ACC_FINAL,
                 context.dictionary().newFieldName(vm, "[[I"), "[[I");
+        var sboxS0Field = vm.createField(ACC_PRIVATE | ACC_STATIC | ACC_FINAL,
+                context.dictionary().newFieldName(vm, "[I"), "[I");
+        var sboxS1Field = vm.createField(ACC_PRIVATE | ACC_STATIC | ACC_FINAL,
+                context.dictionary().newFieldName(vm, "[I"), "[I");
+        var wbXorField = vm.createField(ACC_PRIVATE | ACC_STATIC | ACC_FINAL,
+                context.dictionary().newFieldName(vm, "[I"), "[I");
+        var wbAndField = vm.createField(ACC_PRIVATE | ACC_STATIC | ACC_FINAL,
+                context.dictionary().newFieldName(vm, "[I"), "[I");
+        var wbOrField = vm.createField(ACC_PRIVATE | ACC_STATIC | ACC_FINAL,
+                context.dictionary().newFieldName(vm, "[I"), "[I");
+        var wbAddField = vm.createField(ACC_PRIVATE | ACC_STATIC | ACC_FINAL,
+                context.dictionary().newFieldName(vm, "[I"), "[I");
 
         long descKey = rng.nextLong();
         var decStrMethod = generateDecryptStr(context, vm, descKey, isa.arxMix);
         var unpackIntsMethod = generateUnpackInts(context, vm, isa.packMul);
+        var sboxArxMethod = generateSboxArx64(context, vm, isa, sboxS0Field, sboxS1Field);
+        var nextKeyMethod = generateNextRegKey(context, vm, isa, sboxArxMethod);
+        var wbEncBin32Method = generateWbEncBin32(context, vm, isa);
+        var wbEncAddSub32Method = generateWbEncAddSub32(context, vm, isa, wbAddField);
+        var wbEncXor64Method = generateWbEncXor64(context, vm, isa, wbXorField);
+        var wbEncAddSub64Method = generateWbEncAddSub64(context, vm, isa, wbAddField);
         var loadClsMethod = generateLoadClass(context, vm, clsPoolField, decStrMethod, isa.clsSalt);
-        var invokeMemMethod = generateInvokeMember(context, vm, memPoolField, mhCacheField, decStrMethod, isa);
+        var invokeMemMethod = generateInvokeMember(context, vm, memPoolField, mhCacheField, decStrMethod, sboxArxMethod, isa);
         var newPrimArrMethod = generateNewPrimArr(context, vm);
         var newObjArrMethod = generateNewObjArr(context, vm, loadClsMethod);
         var primLoadMethod = generatePrimArrLoad(context, vm);
@@ -71,13 +89,17 @@ public final class VmRuntimeGenerator implements Opcodes {
         var rethrowMethod = generateRethrow(context, vm);
 
         generateClinit(context, vm, isa, pool, methods, descKey, rng,
-                codeField, initRkField, strPoolField, clsPoolField, memPoolField, mhCacheField, swField, unpackIntsMethod);
+                codeField, initRkField, strPoolField, clsPoolField, memPoolField, mhCacheField, swField,
+                sboxS0Field, sboxS1Field, wbXorField, wbAndField, wbOrField, wbAddField, unpackIntsMethod);
 
         var execMethod = generateExec(context, vm, isa, probeClass, probeGen.instanceField,
                 codeField, initRkField, strPoolField, swField,
+                wbXorField, wbAndField, wbOrField,
                 decStrMethod, loadClsMethod, invokeMemMethod,
                 newPrimArrMethod, newObjArrMethod, primLoadMethod, primStoreMethod,
-                convMethod, cmp1Method, cmp2Method, rethrowMethod);
+                convMethod, cmp1Method, cmp2Method, rethrowMethod,
+                sboxArxMethod, nextKeyMethod, wbEncBin32Method, wbEncAddSub32Method,
+                wbEncXor64Method, wbEncAddSub64Method);
 
         context.addArtificial(vm);
         return new GeneratedVm(vm, execMethod, probeGen);
@@ -121,6 +143,12 @@ public final class VmRuntimeGenerator implements Opcodes {
             JField memPoolField,
             JField mhCacheField,
             JField swField,
+            JField sboxS0Field,
+            JField sboxS1Field,
+            JField wbXorField,
+            JField wbAndField,
+            JField wbOrField,
+            JField wbAddField,
             JMethod unpackIntsMethod
     ) {
         var clinit = vm.findOrCreateClinit();
@@ -190,7 +218,290 @@ public final class VmRuntimeGenerator implements Opcodes {
                     .aastore();
         }
 
+        emitPackedIntArrayField(b, context, vm, sboxS0Field, isa.sboxS0, isa.packMul, unpackIntsMethod, rng);
+        emitPackedIntArrayField(b, context, vm, sboxS1Field, isa.sboxS1, isa.packMul, unpackIntsMethod, rng);
+        emitPackedIntArrayField(b, context, vm, wbXorField, isa.wbXor, isa.packMul, unpackIntsMethod, rng);
+        emitPackedIntArrayField(b, context, vm, wbAndField, isa.wbAnd, isa.packMul, unpackIntsMethod, rng);
+        emitPackedIntArrayField(b, context, vm, wbOrField, isa.wbOr, isa.packMul, unpackIntsMethod, rng);
+        emitPackedIntArrayField(b, context, vm, wbAddField, isa.wbAdd, isa.packMul, unpackIntsMethod, rng);
+
         clinit.insns().insert(b.result());
+    }
+
+    private static void emitPackedIntArrayField(
+            InsnBuilder b,
+            Context context,
+            JClass vm,
+            JField field,
+            int[] data,
+            int packMul,
+            JMethod unpackIntsMethod,
+            Random rng
+    ) {
+        int packKey = rng.nextInt();
+        b.add(context.properties().add(new LdcInsnNode(packInts(data, packKey, packMul)), Property.IGNORE_STRING))
+                ._int(packKey)
+                .method(INVOKESTATIC, vm.name(), unpackIntsMethod.name(), unpackIntsMethod.desc())
+                .field(PUTSTATIC, vm.name(), field.name(), field.desc());
+    }
+
+    private static JMethod generateSboxArx64(
+            Context context, JClass vm, VmIsa isa, JField sboxS0Field, JField sboxS1Field
+    ) {
+        var desc = "(JJ)J";
+        var m = vm.createMethod(ACC_PRIVATE | ACC_STATIC, context.dictionary().newMethodName(vm, desc), desc);
+        int xVar = m.allocVar(Type.LONG_TYPE);
+        int saltVar = m.allocVar(Type.LONG_TYPE);
+        int vVar = m.allocVar(Type.LONG_TYPE);
+        int i0Var = m.allocVar(Type.INT_TYPE);
+        int i1Var = m.allocVar(Type.INT_TYPE);
+        int s0Var = m.allocVar(Type.LONG_TYPE);
+        int s1Var = m.allocVar(Type.LONG_TYPE);
+
+        new InsnBuilder(m.insns())
+                .label(new LabelNode())
+                ._var(LLOAD, xVar)._var(LLOAD, saltVar).ladd()._long(isa.sboxMul).lmul()._var(LSTORE, vVar)
+                ._var(LLOAD, vVar)
+                ._var(LLOAD, vVar)._int(isa.sboxRot).lshl()
+                ._var(LLOAD, vVar)._int(64 - isa.sboxRot).lushr()
+                .lor().lxor()._var(LSTORE, vVar)
+                ._var(LLOAD, vVar).l2i()._int(0xFF).iand()._var(ISTORE, i0Var)
+                ._var(LLOAD, vVar)._int(24).lushr().l2i()._int(0xFF).iand()._var(ISTORE, i1Var)
+                .field(GETSTATIC, vm.name(), sboxS0Field.name(), sboxS0Field.desc())._var(ILOAD, i0Var).iaload()
+                .field(GETSTATIC, vm.name(), sboxS1Field.name(), sboxS1Field.desc())._var(ILOAD, i0Var).iaload()
+                .ixor()._int(0xFF).iand().i2l()._var(LSTORE, s0Var)
+                .field(GETSTATIC, vm.name(), sboxS0Field.name(), sboxS0Field.desc())._var(ILOAD, i1Var).iaload()
+                .field(GETSTATIC, vm.name(), sboxS1Field.name(), sboxS1Field.desc())._var(ILOAD, i1Var).iaload()
+                .ixor()._int(0xFF).iand().i2l()._var(LSTORE, s1Var)
+                ._var(LLOAD, vVar)._var(LLOAD, vVar)._int(19).lushr().lxor()
+                ._var(LLOAD, s0Var)._int(11).lshl().lxor()
+                ._var(LLOAD, s1Var)._int(43).lshl().lxor()
+                ._lreturn();
+        return m;
+    }
+
+    private static JMethod generateNextRegKey(
+            Context context, JClass vm, VmIsa isa, JMethod sboxArxMethod
+    ) {
+        var desc = "([J[II)J";
+        var m = vm.createMethod(ACC_PRIVATE | ACC_STATIC, context.dictionary().newMethodName(vm, desc), desc);
+        int saccVar = m.allocVar();
+        int stateVar = m.allocVar();
+        int slotVar = m.allocVar(Type.INT_TYPE);
+        int saltVar = m.allocVar(Type.LONG_TYPE);
+        int nxVar = m.allocVar(Type.LONG_TYPE);
+
+        new InsnBuilder(m.insns())
+                .label(new LabelNode())
+                ._var(ALOAD, stateVar)._int(0).iaload().i2l()._int(32).lshl()
+                ._var(ALOAD, stateVar)._int(1).iaload().i2l()._long(0xFFFFFFFFL).land().lxor()
+                ._var(ILOAD, slotVar).i2l()._long(isa.regMaskMul).lmul().lxor()
+                ._var(LSTORE, saltVar)
+                ._var(ALOAD, saccVar)._int(0).laload()
+                ._var(LLOAD, saltVar)
+                .method(INVOKESTATIC, vm.name(), sboxArxMethod.name(), sboxArxMethod.desc())
+                ._var(LSTORE, nxVar)
+                ._var(ALOAD, saccVar)._int(0)._var(LLOAD, nxVar).lastore()
+                ._var(LLOAD, nxVar)
+                ._var(ALOAD, stateVar)._int(1).iaload().i2l()._int(17).lshl()
+                .lxor()
+                ._lreturn();
+        return m;
+    }
+
+    private static JMethod generateWbEncBin32(Context context, JClass vm, VmIsa isa) {
+        var desc = "([IIIIIII)I";
+        var m = vm.createMethod(ACC_PRIVATE | ACC_STATIC, context.dictionary().newMethodName(vm, desc), desc);
+        int tblVar = m.allocVar();
+        int omVar = m.allocVar(Type.INT_TYPE);
+        int eaVar = m.allocVar(Type.INT_TYPE);
+        int kaVar = m.allocVar(Type.INT_TYPE);
+        int ebVar = m.allocVar(Type.INT_TYPE);
+        int kbVar = m.allocVar(Type.INT_TYPE);
+        int knVar = m.allocVar(Type.INT_TYPE);
+        int outVar = m.allocVar(Type.INT_TYPE);
+        int shVar = m.allocVar(Type.INT_TYPE);
+        int naVar = m.allocVar(Type.INT_TYPE);
+        int nbVar = m.allocVar(Type.INT_TYPE);
+        int moVar = m.allocVar(Type.INT_TYPE);
+
+        var loop = new LabelNode();
+        var done = new LabelNode();
+        new InsnBuilder(m.insns())
+                .label(new LabelNode())
+                ._int(0)._var(ISTORE, outVar)
+                ._int(0)._var(ISTORE, shVar)
+                .label(loop)
+                ._var(ILOAD, shVar)._int(32).jump(IF_ICMPGE, done)
+                ._var(ILOAD, eaVar)._var(ILOAD, shVar).iushr()._int(0xF).iand()
+                ._var(ILOAD, kaVar)._var(ILOAD, shVar).iushr()._int(0xF).iand()._int(isa.wbIa).ixor()
+                .ixor()._var(ISTORE, naVar)
+                ._var(ILOAD, ebVar)._var(ILOAD, shVar).iushr()._int(0xF).iand()
+                ._var(ILOAD, kbVar)._var(ILOAD, shVar).iushr()._int(0xF).iand()._int(isa.wbIb).ixor()
+                .ixor()._var(ISTORE, nbVar)
+                ._var(ILOAD, knVar)._var(ILOAD, shVar).iushr()._int(0xF).iand()
+                ._var(ILOAD, omVar).ixor()._int(isa.wbEm & 0xF).ixor()._var(ISTORE, moVar)
+                ._var(ILOAD, outVar)
+                ._var(ALOAD, tblVar)._var(ILOAD, naVar)._int(4).ishl()._var(ILOAD, nbVar).ior().iaload()
+                ._var(ILOAD, moVar).ixor()._int(0xF).iand()._var(ILOAD, shVar).ishl()
+                .ior()._var(ISTORE, outVar)
+                .iinc(shVar, 4)
+                ._goto(loop)
+                .label(done)
+                ._var(ILOAD, outVar)._ireturn();
+        return m;
+    }
+
+    private static JMethod generateWbEncAddSub32(Context context, JClass vm, VmIsa isa, JField wbAddField) {
+        var desc = "(IIIIII)I";
+        var m = vm.createMethod(ACC_PRIVATE | ACC_STATIC, context.dictionary().newMethodName(vm, desc), desc);
+        int eaVar = m.allocVar(Type.INT_TYPE);
+        int kaVar = m.allocVar(Type.INT_TYPE);
+        int ebVar = m.allocVar(Type.INT_TYPE);
+        int kbVar = m.allocVar(Type.INT_TYPE);
+        int knVar = m.allocVar(Type.INT_TYPE);
+        int isSubVar = m.allocVar(Type.INT_TYPE);
+        int cVar = m.allocVar(Type.INT_TYPE);
+        int outVar = m.allocVar(Type.INT_TYPE);
+        int shVar = m.allocVar(Type.INT_TYPE);
+        int naVar = m.allocVar(Type.INT_TYPE);
+        int nbVar = m.allocVar(Type.INT_TYPE);
+        int tvVar = m.allocVar(Type.INT_TYPE);
+        int moVar = m.allocVar(Type.INT_TYPE);
+
+        var notSub = new LabelNode();
+        var loop = new LabelNode();
+        var done = new LabelNode();
+        new InsnBuilder(m.insns())
+                .label(new LabelNode())
+                ._int(0)._var(ISTORE, cVar)
+                ._var(ILOAD, isSubVar).jump(IFEQ, notSub)
+                ._var(ILOAD, kbVar)._int(-1).ixor()._var(ISTORE, kbVar)
+                ._int(1)._var(ISTORE, cVar)
+                .label(notSub)
+                ._int(0)._var(ISTORE, outVar)
+                ._int(0)._var(ISTORE, shVar)
+                .label(loop)
+                ._var(ILOAD, shVar)._int(32).jump(IF_ICMPGE, done)
+                ._var(ILOAD, eaVar)._var(ILOAD, shVar).iushr()._int(0xF).iand()
+                ._var(ILOAD, kaVar)._var(ILOAD, shVar).iushr()._int(0xF).iand()._int(isa.wbIa).ixor()
+                .ixor()._var(ISTORE, naVar)
+                ._var(ILOAD, ebVar)._var(ILOAD, shVar).iushr()._int(0xF).iand()
+                ._var(ILOAD, kbVar)._var(ILOAD, shVar).iushr()._int(0xF).iand()._int(isa.wbIb).ixor()
+                .ixor()._var(ISTORE, nbVar)
+                .field(GETSTATIC, vm.name(), wbAddField.name(), wbAddField.desc())
+                ._var(ILOAD, cVar)._int(isa.wbIa & 1).ixor()._int(8).ishl()
+                ._var(ILOAD, naVar)._int(4).ishl().ior()
+                ._var(ILOAD, nbVar).ior()
+                .iaload()._var(ISTORE, tvVar)
+                ._var(ILOAD, knVar)._var(ILOAD, shVar).iushr()._int(0xF).iand()
+                ._int(isa.wbOmAdd ^ (isa.wbEm & 0xF)).ixor()._var(ISTORE, moVar)
+                ._var(ILOAD, tvVar)._int(isa.wbEm).ixor()._int(4).iushr()._int(1).iand()._var(ISTORE, cVar)
+                ._var(ILOAD, outVar)
+                ._var(ILOAD, tvVar)._var(ILOAD, moVar).ixor()._int(0xF).iand()._var(ILOAD, shVar).ishl()
+                .ior()._var(ISTORE, outVar)
+                .iinc(shVar, 4)
+                ._goto(loop)
+                .label(done)
+                ._var(ILOAD, outVar)._ireturn();
+        return m;
+    }
+
+    private static JMethod generateWbEncXor64(Context context, JClass vm, VmIsa isa, JField wbXorField) {
+        var desc = "(JJJJJ)J";
+        var m = vm.createMethod(ACC_PRIVATE | ACC_STATIC, context.dictionary().newMethodName(vm, desc), desc);
+        int eaVar = m.allocVar(Type.LONG_TYPE);
+        int kaVar = m.allocVar(Type.LONG_TYPE);
+        int ebVar = m.allocVar(Type.LONG_TYPE);
+        int kbVar = m.allocVar(Type.LONG_TYPE);
+        int knVar = m.allocVar(Type.LONG_TYPE);
+        int outVar = m.allocVar(Type.LONG_TYPE);
+        int shVar = m.allocVar(Type.INT_TYPE);
+        int naVar = m.allocVar(Type.INT_TYPE);
+        int nbVar = m.allocVar(Type.INT_TYPE);
+        int moVar = m.allocVar(Type.INT_TYPE);
+
+        var loop = new LabelNode();
+        var done = new LabelNode();
+        new InsnBuilder(m.insns())
+                .label(new LabelNode())
+                ._long(0L)._var(LSTORE, outVar)
+                ._int(0)._var(ISTORE, shVar)
+                .label(loop)
+                ._var(ILOAD, shVar)._int(64).jump(IF_ICMPGE, done)
+                ._var(LLOAD, eaVar)._var(ILOAD, shVar).lushr().l2i()._int(0xF).iand()
+                ._var(LLOAD, kaVar)._var(ILOAD, shVar).lushr().l2i()._int(0xF).iand()._int(isa.wbIa).ixor()
+                .ixor()._var(ISTORE, naVar)
+                ._var(LLOAD, ebVar)._var(ILOAD, shVar).lushr().l2i()._int(0xF).iand()
+                ._var(LLOAD, kbVar)._var(ILOAD, shVar).lushr().l2i()._int(0xF).iand()._int(isa.wbIb).ixor()
+                .ixor()._var(ISTORE, nbVar)
+                ._var(LLOAD, knVar)._var(ILOAD, shVar).lushr().l2i()._int(0xF).iand()
+                ._int(isa.wbOmXor ^ (isa.wbEm & 0xF)).ixor()._var(ISTORE, moVar)
+                ._var(LLOAD, outVar)
+                .field(GETSTATIC, vm.name(), wbXorField.name(), wbXorField.desc())
+                ._var(ILOAD, naVar)._int(4).ishl()._var(ILOAD, nbVar).ior().iaload()
+                ._var(ILOAD, moVar).ixor()._int(0xF).iand().i2l()._var(ILOAD, shVar).lshl()
+                .lor()._var(LSTORE, outVar)
+                .iinc(shVar, 4)
+                ._goto(loop)
+                .label(done)
+                ._var(LLOAD, outVar)._lreturn();
+        return m;
+    }
+
+    private static JMethod generateWbEncAddSub64(Context context, JClass vm, VmIsa isa, JField wbAddField) {
+        var desc = "(JJJJJI)J";
+        var m = vm.createMethod(ACC_PRIVATE | ACC_STATIC, context.dictionary().newMethodName(vm, desc), desc);
+        int eaVar = m.allocVar(Type.LONG_TYPE);
+        int kaVar = m.allocVar(Type.LONG_TYPE);
+        int ebVar = m.allocVar(Type.LONG_TYPE);
+        int kbVar = m.allocVar(Type.LONG_TYPE);
+        int knVar = m.allocVar(Type.LONG_TYPE);
+        int isSubVar = m.allocVar(Type.INT_TYPE);
+        int cVar = m.allocVar(Type.INT_TYPE);
+        int outVar = m.allocVar(Type.LONG_TYPE);
+        int shVar = m.allocVar(Type.INT_TYPE);
+        int naVar = m.allocVar(Type.INT_TYPE);
+        int nbVar = m.allocVar(Type.INT_TYPE);
+        int tvVar = m.allocVar(Type.INT_TYPE);
+        int moVar = m.allocVar(Type.INT_TYPE);
+
+        var notSub = new LabelNode();
+        var loop = new LabelNode();
+        var done = new LabelNode();
+        new InsnBuilder(m.insns())
+                .label(new LabelNode())
+                ._int(0)._var(ISTORE, cVar)
+                ._var(ILOAD, isSubVar).jump(IFEQ, notSub)
+                ._var(LLOAD, kbVar)._long(-1L).lxor()._var(LSTORE, kbVar)
+                ._int(1)._var(ISTORE, cVar)
+                .label(notSub)
+                ._long(0L)._var(LSTORE, outVar)
+                ._int(0)._var(ISTORE, shVar)
+                .label(loop)
+                ._var(ILOAD, shVar)._int(64).jump(IF_ICMPGE, done)
+                ._var(LLOAD, eaVar)._var(ILOAD, shVar).lushr().l2i()._int(0xF).iand()
+                ._var(LLOAD, kaVar)._var(ILOAD, shVar).lushr().l2i()._int(0xF).iand()._int(isa.wbIa).ixor()
+                .ixor()._var(ISTORE, naVar)
+                ._var(LLOAD, ebVar)._var(ILOAD, shVar).lushr().l2i()._int(0xF).iand()
+                ._var(LLOAD, kbVar)._var(ILOAD, shVar).lushr().l2i()._int(0xF).iand()._int(isa.wbIb).ixor()
+                .ixor()._var(ISTORE, nbVar)
+                .field(GETSTATIC, vm.name(), wbAddField.name(), wbAddField.desc())
+                ._var(ILOAD, cVar)._int(isa.wbIa & 1).ixor()._int(8).ishl()
+                ._var(ILOAD, naVar)._int(4).ishl().ior()
+                ._var(ILOAD, nbVar).ior()
+                .iaload()._var(ISTORE, tvVar)
+                ._var(LLOAD, knVar)._var(ILOAD, shVar).lushr().l2i()._int(0xF).iand()
+                ._int(isa.wbOmAdd ^ (isa.wbEm & 0xF)).ixor()._var(ISTORE, moVar)
+                ._var(ILOAD, tvVar)._int(isa.wbEm).ixor()._int(4).iushr()._int(1).iand()._var(ISTORE, cVar)
+                ._var(LLOAD, outVar)
+                ._var(ILOAD, tvVar)._var(ILOAD, moVar).ixor()._int(0xF).iand().i2l()._var(ILOAD, shVar).lshl()
+                .lor()._var(LSTORE, outVar)
+                .iinc(shVar, 4)
+                ._goto(loop)
+                .label(done)
+                ._var(LLOAD, outVar)._lreturn();
+        return m;
     }
 
     private static JMethod generateDecryptStr(Context context, JClass vm, long descKey, MathPermutations.ArxMix64 mix) {
@@ -376,6 +687,8 @@ public final class VmRuntimeGenerator implements Opcodes {
 
     private static void emitMaskedStoreInvoke(
             InsnBuilder b,
+            JClass vm,
+            JMethod sboxArxMethod,
             int pVar,
             int mVar,
             int dstVar,
@@ -385,8 +698,8 @@ public final class VmRuntimeGenerator implements Opcodes {
     ) {
         b._var(LSTORE, retTmpVar)
                 ._var(ALOAD, mVar)._var(ILOAD, dstVar).laload()
-                ._long(isa.regMaskMul).lmul()
-                ._long(isa.regMaskAdd).ladd()
+                ._long(isa.regMaskAdd)
+                .method(INVOKESTATIC, vm.name(), sboxArxMethod.name(), sboxArxMethod.desc())
                 ._var(LSTORE, maskTmpVar)
                 ._var(ALOAD, mVar)._var(ILOAD, dstVar)._var(LLOAD, maskTmpVar).lastore()
                 ._var(ALOAD, pVar)._var(ILOAD, dstVar)._var(LLOAD, retTmpVar)._var(LLOAD, maskTmpVar).lxor().lastore()
@@ -399,6 +712,7 @@ public final class VmRuntimeGenerator implements Opcodes {
             JField memPoolField,
             JField mhCacheField,
             JMethod decStr,
+            JMethod sboxArxMethod,
             VmIsa isa
     ) {
         var desc = "(Ljava/lang/invoke/MethodHandles$Lookup;I[J[J[Ljava/lang/Object;II)V";
@@ -765,20 +1079,20 @@ public final class VmRuntimeGenerator implements Opcodes {
                 .type(CHECKCAST, "java/lang/Boolean")
                 .method(INVOKEVIRTUAL, "java/lang/Boolean", "booleanValue", "()Z")
                 .i2l();
-        emitMaskedStoreInvoke(b, pVar, mVar, dstVar, retTmpVar, maskTmpVar, isa);
+        emitMaskedStoreInvoke(b, vm, sboxArxMethod, pVar, mVar, dstVar, retTmpVar, maskTmpVar, isa);
 
         b.label(retChar)
                 ._var(ALOAD, resVar)
                 .type(CHECKCAST, "java/lang/Character")
                 .method(INVOKEVIRTUAL, "java/lang/Character", "charValue", "()C")
                 .i2l();
-        emitMaskedStoreInvoke(b, pVar, mVar, dstVar, retTmpVar, maskTmpVar, isa);
+        emitMaskedStoreInvoke(b, vm, sboxArxMethod, pVar, mVar, dstVar, retTmpVar, maskTmpVar, isa);
 
         b.label(retPrim)
                 ._var(ALOAD, resVar)
                 .type(CHECKCAST, "java/lang/Number")
                 .method(INVOKEVIRTUAL, "java/lang/Number", "longValue", "()J");
-        emitMaskedStoreInvoke(b, pVar, mVar, dstVar, retTmpVar, maskTmpVar, isa);
+        emitMaskedStoreInvoke(b, vm, sboxArxMethod, pVar, mVar, dstVar, retTmpVar, maskTmpVar, isa);
 
         b.label(retRef)
                 ._var(ALOAD, rVar)
@@ -1011,6 +1325,9 @@ public final class VmRuntimeGenerator implements Opcodes {
             JField initRkField,
             JField strPoolField,
             JField swField,
+            JField wbXorField,
+            JField wbAndField,
+            JField wbOrField,
             JMethod decStr,
             JMethod loadCls,
             JMethod invokeMem,
@@ -1021,7 +1338,13 @@ public final class VmRuntimeGenerator implements Opcodes {
             JMethod convMethod,
             JMethod cmp1Method,
             JMethod cmp2Method,
-            JMethod rethrowMethod
+            JMethod rethrowMethod,
+            JMethod sboxArxMethod,
+            JMethod nextKeyMethod,
+            JMethod wbEncBin32Method,
+            JMethod wbEncAddSub32Method,
+            JMethod wbEncXor64Method,
+            JMethod wbEncAddSub64Method
     ) {
         var exec = vm.createMethod(ACC_PUBLIC | ACC_STATIC, context.dictionary().newMethodName(vm, EXEC_DESC), EXEC_DESC);
         int lookupVar = exec.allocVar();
@@ -1033,6 +1356,7 @@ public final class VmRuntimeGenerator implements Opcodes {
         int codeVar = exec.allocVar();
         int stateVar = exec.allocVar();
         int mVar = exec.allocVar();
+        int saccBoxVar = exec.allocVar();
         int opVar = exec.allocVar(Type.INT_TYPE);
         int a0 = exec.allocVar(Type.INT_TYPE);
         int a1 = exec.allocVar(Type.INT_TYPE);
@@ -1045,6 +1369,10 @@ public final class VmRuntimeGenerator implements Opcodes {
         int swKeyVar = exec.allocVar(Type.INT_TYPE);
         int tmpI0 = exec.allocVar(Type.INT_TYPE);
         int tmpI1 = exec.allocVar(Type.INT_TYPE);
+        int tmpI2 = exec.allocVar(Type.INT_TYPE);
+        int tmpI3 = exec.allocVar(Type.INT_TYPE);
+        int tmpI4 = exec.allocVar(Type.INT_TYPE);
+        int tmpI5 = exec.allocVar(Type.INT_TYPE);
         int tmpL0 = exec.allocVar(Type.LONG_TYPE);
         int tmpL1 = exec.allocVar(Type.LONG_TYPE);
         int tmpL2 = exec.allocVar(Type.LONG_TYPE);
@@ -1080,6 +1408,8 @@ public final class VmRuntimeGenerator implements Opcodes {
                 ._var(ALOAD, fSt)._int(0)._var(ILOAD, fPc)._int(1).iadd().iastore()
                 ._var(ILOAD, fW)._ireturn();
 
+        var seedInputLoop = new LabelNode();
+        var seedInputDone = new LabelNode();
         var initMaskLoop = new LabelNode();
         var initMaskDone = new LabelNode();
         var loop = new LabelNode();
@@ -1188,14 +1518,32 @@ public final class VmRuntimeGenerator implements Opcodes {
                 .field(GETSTATIC, vm.name(), initRkField.name(), initRkField.desc())
                 ._var(ILOAD, midVar).iaload().iastore()
                 ._var(ALOAD, pVar).arraylength().newarray(T_LONG)._var(ASTORE, mVar)
+                ._int(1).newarray(T_LONG)._var(ASTORE, saccBoxVar)
                 ._var(ILOAD, tokVar).i2l()._int(32).lshl()
                 ._var(ALOAD, stateVar)._int(1).iaload().i2l()._long(0xFFFFFFFFL).land().lxor()
                 ._var(ILOAD, midVar).i2l()._long(isa.regMaskMul).lmul().lxor()
                 ._var(LSTORE, tmpL0)
                 ._int(0)._var(ISTORE, a0)
+                .label(seedInputLoop)
+                ._var(ILOAD, a0)._var(ALOAD, pVar).arraylength().jump(IF_ICMPGE, seedInputDone)
+                ._var(LLOAD, tmpL0)._var(ALOAD, pVar)._var(ILOAD, a0).laload().lxor()
+                ._long(isa.regMaskMul).lmul()._long(isa.regMaskAdd).ladd()._var(LSTORE, tmpL0)
+                .iinc(a0, 1)
+                ._goto(seedInputLoop)
+                .label(seedInputDone);
+        for (int r = 0; r < 4; r++) {
+            b._var(LLOAD, tmpL0)
+                    ._long(isa.arxMix.saltA() ^ ((long) r * isa.regMaskAdd))
+                    .method(INVOKESTATIC, vm.name(), sboxArxMethod.name(), sboxArxMethod.desc())
+                    ._var(LSTORE, tmpL0);
+        }
+        b._var(ALOAD, saccBoxVar)._int(0)._var(LLOAD, tmpL0).lastore()
+                ._int(0)._var(ISTORE, a0)
                 .label(initMaskLoop)
                 ._var(ILOAD, a0)._var(ALOAD, mVar).arraylength().jump(IF_ICMPGE, initMaskDone)
-                ._var(LLOAD, tmpL0)._long(isa.regMaskMul).lmul()._long(isa.regMaskAdd).ladd()._var(LSTORE, tmpL0)
+                ._var(LLOAD, tmpL0)._var(ILOAD, a0).i2l()._long(isa.regMaskMul).lmul()
+                .method(INVOKESTATIC, vm.name(), sboxArxMethod.name(), sboxArxMethod.desc())
+                ._var(LSTORE, tmpL0)
                 ._var(ALOAD, mVar)._var(ILOAD, a0)._var(LLOAD, tmpL0).lastore()
                 ._var(ALOAD, pVar)._var(ILOAD, a0)
                 ._var(ALOAD, pVar)._var(ILOAD, a0).laload()
@@ -1203,6 +1551,7 @@ public final class VmRuntimeGenerator implements Opcodes {
                 .iinc(a0, 1)
                 ._goto(initMaskLoop)
                 .label(initMaskDone)
+                ._var(ALOAD, saccBoxVar)._int(0)._var(LLOAD, tmpL0).lastore()
                 .label(loop);
 
         emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, opVar);
@@ -1224,7 +1573,7 @@ public final class VmRuntimeGenerator implements Opcodes {
         emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a0);
         emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a1);
         emitEncodedReadLong(b, pVar, mVar, a1);
-        emitEncodedStoreLong(b, pVar, mVar, stateVar, isa, a0, tmpL0, tmpL1);
+        emitEncodedStoreLong(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a0, tmpL0, tmpL1);
         b._goto(loop);
 
         b.label(lRmov);
@@ -1236,7 +1585,7 @@ public final class VmRuntimeGenerator implements Opcodes {
         emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a0);
         emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a1);
         b._var(ILOAD, a1).i2l();
-        emitEncodedStoreLong(b, pVar, mVar, stateVar, isa, a0, tmpL0, tmpL1);
+        emitEncodedStoreLong(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a0, tmpL0, tmpL1);
         b._goto(loop);
 
         b.label(lLdl);
@@ -1246,7 +1595,7 @@ public final class VmRuntimeGenerator implements Opcodes {
         b._var(ILOAD, a2).i2l()._int(32).lshl()
                 ._var(ILOAD, a1).i2l()._long(0xFFFFFFFFL).land()
                 .lor();
-        emitEncodedStoreLong(b, pVar, mVar, stateVar, isa, a0, tmpL0, tmpL1);
+        emitEncodedStoreLong(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a0, tmpL0, tmpL1);
         b._goto(loop);
 
         b.label(lLdNull);
@@ -1274,49 +1623,74 @@ public final class VmRuntimeGenerator implements Opcodes {
         b.label(lIinc);
         emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a0);
         emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a1);
-        emitEncodedReadInt(b, pVar, mVar, a0);
-        b._var(ILOAD, a1).iadd();
-        emitEncodedStoreInt(b, pVar, mVar, stateVar, isa, a0, tmpL0, tmpL1);
+        b._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)._int(17).ixor()
+                .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                .l2i()._var(ISTORE, tmpI0)
+                ._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)
+                .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                ._var(LSTORE, tmpL0)
+                ._var(ALOAD, pVar)._var(ILOAD, a0).laload().l2i()
+                ._var(ALOAD, mVar)._var(ILOAD, a0).laload().l2i()
+                ._var(ILOAD, a1)._var(ILOAD, tmpI0).ixor()
+                ._var(ILOAD, tmpI0)
+                ._var(LLOAD, tmpL0).l2i()
+                ._int(0)
+                .method(INVOKESTATIC, vm.name(), wbEncAddSub32Method.name(), wbEncAddSub32Method.desc())
+                ._var(ISTORE, tmpI1);
+        emitEncodedStoreIntRaw(b, pVar, mVar, a0, tmpI1, tmpL0);
         b._goto(loop);
 
-        emitIntMbaAliases(b, lIadd, loop, IADD, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpI0, tmpI1, tmpL0, tmpL1);
-        emitIntMbaAliases(b, lIsub, loop, ISUB, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpI0, tmpI1, tmpL0, tmpL1);
-        emitIntMbaAliases(b, lImul, loop, IMUL, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpI0, tmpI1, tmpL0, tmpL1);
-        emitIntBinOp(b, lIdiv, loop, IDIV, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
-        emitIntBinOp(b, lIrem, loop, IREM, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
-        emitIntMbaAliases(b, lIxor, loop, IXOR, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpI0, tmpI1, tmpL0, tmpL1);
-        emitIntMbaAliases(b, lIand, loop, IAND, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpI0, tmpI1, tmpL0, tmpL1);
-        emitIntMbaAliases(b, lIor, loop, IOR, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpI0, tmpI1, tmpL0, tmpL1);
-        emitIntBinOp(b, lIshl, loop, ISHL, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
-        emitIntBinOp(b, lIshr, loop, ISHR, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
-        emitIntBinOp(b, lIushr, loop, IUSHR, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitIntWbAliases(b, lIadd, loop, IADD, vm, fetchMethod, nextKeyMethod, wbEncBin32Method, wbEncAddSub32Method,
+                wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
+                a0, a1, a2, tmpI0, tmpI1, tmpI2, tmpI3, tmpI4, tmpI5, tmpL0);
+        emitIntWbAliases(b, lIsub, loop, ISUB, vm, fetchMethod, nextKeyMethod, wbEncBin32Method, wbEncAddSub32Method,
+                wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
+                a0, a1, a2, tmpI0, tmpI1, tmpI2, tmpI3, tmpI4, tmpI5, tmpL0);
+        emitIntMbaAliases(b, lImul, loop, IMUL, vm, fetchMethod, nextKeyMethod, saccBoxVar, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpI0, tmpI1, tmpL0, tmpL1);
+        emitIntBinOp(b, lIdiv, loop, IDIV, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitIntBinOp(b, lIrem, loop, IREM, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitIntWbAliases(b, lIxor, loop, IXOR, vm, fetchMethod, nextKeyMethod, wbEncBin32Method, wbEncAddSub32Method,
+                wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
+                a0, a1, a2, tmpI0, tmpI1, tmpI2, tmpI3, tmpI4, tmpI5, tmpL0);
+        emitIntWbAliases(b, lIand, loop, IAND, vm, fetchMethod, nextKeyMethod, wbEncBin32Method, wbEncAddSub32Method,
+                wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
+                a0, a1, a2, tmpI0, tmpI1, tmpI2, tmpI3, tmpI4, tmpI5, tmpL0);
+        emitIntWbAliases(b, lIor, loop, IOR, vm, fetchMethod, nextKeyMethod, wbEncBin32Method, wbEncAddSub32Method,
+                wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
+                a0, a1, a2, tmpI0, tmpI1, tmpI2, tmpI3, tmpI4, tmpI5, tmpL0);
+        emitIntBinOp(b, lIshl, loop, ISHL, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitIntBinOp(b, lIshr, loop, ISHR, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitIntBinOp(b, lIushr, loop, IUSHR, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
 
         b.label(lIneg);
         emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a0);
         emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a1);
         emitEncodedReadInt(b, pVar, mVar, a1);
         b.ineg();
-        emitEncodedStoreInt(b, pVar, mVar, stateVar, isa, a0, tmpL0, tmpL1);
+        emitEncodedStoreInt(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a0, tmpL0, tmpL1);
         b._goto(loop);
 
-        emitLongMbaAliases(b, lLadd, loop, LADD, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1, tmpL2, tmpL3);
-        emitLongMbaAliases(b, lLsub, loop, LSUB, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1, tmpL2, tmpL3);
-        emitLongBinOp(b, lLmul, loop, LMUL, false, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
-        emitLongBinOp(b, lLdiv, loop, LDIV, false, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
-        emitLongBinOp(b, lLrem, loop, LREM, false, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
-        emitLongMbaAliases(b, lLxor, loop, LXOR, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1, tmpL2, tmpL3);
-        emitLongBinOp(b, lLand, loop, LAND, false, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
-        emitLongBinOp(b, lLor, loop, LOR, false, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
-        emitLongBinOp(b, lLshl, loop, LSHL, true, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
-        emitLongBinOp(b, lLshr, loop, LSHR, true, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
-        emitLongBinOp(b, lLushr, loop, LUSHR, true, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitLongWbAliases(b, lLadd, loop, LADD, vm, fetchMethod, nextKeyMethod, wbEncXor64Method, wbEncAddSub64Method,
+                codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitLongWbAliases(b, lLsub, loop, LSUB, vm, fetchMethod, nextKeyMethod, wbEncXor64Method, wbEncAddSub64Method,
+                codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitLongBinOp(b, lLmul, loop, LMUL, false, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitLongBinOp(b, lLdiv, loop, LDIV, false, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitLongBinOp(b, lLrem, loop, LREM, false, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitLongWbAliases(b, lLxor, loop, LXOR, vm, fetchMethod, nextKeyMethod, wbEncXor64Method, wbEncAddSub64Method,
+                codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitLongBinOp(b, lLand, loop, LAND, false, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitLongBinOp(b, lLor, loop, LOR, false, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitLongBinOp(b, lLshl, loop, LSHL, true, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitLongBinOp(b, lLshr, loop, LSHR, true, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitLongBinOp(b, lLushr, loop, LUSHR, true, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
 
         b.label(lLneg);
         emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a0);
         emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a1);
         emitEncodedReadLong(b, pVar, mVar, a1);
         b.lneg();
-        emitEncodedStoreLong(b, pVar, mVar, stateVar, isa, a0, tmpL0, tmpL1);
+        emitEncodedStoreLong(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a0, tmpL0, tmpL1);
         b._goto(loop);
 
         b.label(lLcmp);
@@ -1326,12 +1700,16 @@ public final class VmRuntimeGenerator implements Opcodes {
         emitEncodedReadLong(b, pVar, mVar, a1);
         emitEncodedReadLong(b, pVar, mVar, a2);
         b.lcmp();
-        emitEncodedStoreInt(b, pVar, mVar, stateVar, isa, a0, tmpL0, tmpL1);
+        emitEncodedStoreInt(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a0, tmpL0, tmpL1);
         b._goto(loop);
 
-        emitFusedIntOp(b, lFusedIaddIxor, loop, IADD, 1, IXOR, 2, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, a3, a4, a5, tmpI0, tmpI1, tmpL0, tmpL1);
-        emitFusedIntOp(b, lFusedImulIadd, loop, IMUL, 1, IADD, 2, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, a3, a4, a5, tmpI0, tmpI1, tmpL0, tmpL1);
-        emitFusedIntOp(b, lFusedIxorIadd, loop, IXOR, 1, IADD, 0, vm, fetchMethod, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, a3, a4, a5, tmpI0, tmpI1, tmpL0, tmpL1);
+        emitFusedWbIntOp(b, lFusedIaddIxor, loop, IADD, IXOR, vm, fetchMethod, nextKeyMethod, wbEncBin32Method,
+                wbEncAddSub32Method, wbXorField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
+                a0, a1, a2, a3, a4, a5, tmpI0, tmpL0);
+        emitFusedIntOp(b, lFusedImulIadd, loop, IMUL, 1, IADD, 2, vm, fetchMethod, nextKeyMethod, saccBoxVar, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, a3, a4, a5, tmpI0, tmpI1, tmpL0, tmpL1);
+        emitFusedWbIntOp(b, lFusedIxorIadd, loop, IXOR, IADD, vm, fetchMethod, nextKeyMethod, wbEncBin32Method,
+                wbEncAddSub32Method, wbXorField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
+                a0, a1, a2, a3, a4, a5, tmpI0, tmpL0);
 
         b.label(lConv);
         emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a0);
@@ -1340,7 +1718,7 @@ public final class VmRuntimeGenerator implements Opcodes {
         b._var(ILOAD, a0);
         emitEncodedReadLong(b, pVar, mVar, a2);
         b.method(INVOKESTATIC, vm.name(), convMethod.name(), convMethod.desc());
-        emitEncodedStoreLong(b, pVar, mVar, stateVar, isa, a1, tmpL0, tmpL1);
+        emitEncodedStoreLong(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a1, tmpL0, tmpL1);
         b._goto(loop);
 
         b.label(lNewArr);
@@ -1366,7 +1744,7 @@ public final class VmRuntimeGenerator implements Opcodes {
         emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a1);
         b._var(ALOAD, rVar)._var(ILOAD, a1).aaload()
                 .method(INVOKESTATIC, "java/lang/reflect/Array", "getLength", "(Ljava/lang/Object;)I");
-        emitEncodedStoreInt(b, pVar, mVar, stateVar, isa, a0, tmpL0, tmpL1);
+        emitEncodedStoreInt(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a0, tmpL0, tmpL1);
         b._goto(loop);
 
         b.label(lPALoad);
@@ -1377,7 +1755,7 @@ public final class VmRuntimeGenerator implements Opcodes {
         b._var(ILOAD, a0)._var(ALOAD, rVar)._var(ILOAD, a2).aaload();
         emitEncodedReadInt(b, pVar, mVar, a3);
         b.method(INVOKESTATIC, vm.name(), primLoad.name(), primLoad.desc());
-        emitEncodedStoreLong(b, pVar, mVar, stateVar, isa, a1, tmpL0, tmpL1);
+        emitEncodedStoreLong(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a1, tmpL0, tmpL1);
         b._goto(loop);
 
         b.label(lPAStore);
@@ -1529,7 +1907,7 @@ public final class VmRuntimeGenerator implements Opcodes {
                 .method(INVOKESTATIC, vm.name(), loadCls.name(), loadCls.desc())
                 ._var(ALOAD, rVar)._var(ILOAD, a1).aaload()
                 .method(INVOKEVIRTUAL, "java/lang/Class", "isInstance", "(Ljava/lang/Object;)Z");
-        emitEncodedStoreInt(b, pVar, mVar, stateVar, isa, a0, tmpL0, tmpL1);
+        emitEncodedStoreInt(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a0, tmpL0, tmpL1);
         b._goto(loop);
 
         b.label(lCall);
@@ -1636,19 +2014,21 @@ public final class VmRuntimeGenerator implements Opcodes {
 
     private static void emitEncodedStoreLong(
             InsnBuilder b,
+            JClass vm,
+            JMethod nextKeyMethod,
+            int saccBoxVar,
             int pVar,
             int mVar,
             int stateVar,
-            VmIsa isa,
             int dstVar,
             int tmpL0,
             int tmpL1
     ) {
         b._var(LSTORE, tmpL0)
-                ._var(ALOAD, mVar)._var(ILOAD, dstVar).laload()
-                ._long(isa.regMaskMul).lmul()
-                ._long(isa.regMaskAdd).ladd()
-                ._var(ALOAD, stateVar)._int(1).iaload().i2l()._long(isa.arxMix.saltA()).lmul().lxor()
+                ._var(ALOAD, saccBoxVar)
+                ._var(ALOAD, stateVar)
+                ._var(ILOAD, dstVar)
+                .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
                 ._var(LSTORE, tmpL1)
                 ._var(ALOAD, mVar)._var(ILOAD, dstVar)._var(LLOAD, tmpL1).lastore()
                 ._var(ALOAD, pVar)._var(ILOAD, dstVar)._var(LLOAD, tmpL0)._var(LLOAD, tmpL1).lxor().lastore();
@@ -1656,16 +2036,292 @@ public final class VmRuntimeGenerator implements Opcodes {
 
     private static void emitEncodedStoreInt(
             InsnBuilder b,
+            JClass vm,
+            JMethod nextKeyMethod,
+            int saccBoxVar,
             int pVar,
             int mVar,
             int stateVar,
-            VmIsa isa,
             int dstVar,
             int tmpL0,
             int tmpL1
     ) {
         b.i2l();
-        emitEncodedStoreLong(b, pVar, mVar, stateVar, isa, dstVar, tmpL0, tmpL1);
+        emitEncodedStoreLong(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, dstVar, tmpL0, tmpL1);
+    }
+
+    private static void emitEncodedStoreIntRaw(
+            InsnBuilder b,
+            int pVar,
+            int mVar,
+            int dstVar,
+            int encIntVar,
+            int keyLongVar
+    ) {
+        b._var(ALOAD, mVar)._var(ILOAD, dstVar)._var(LLOAD, keyLongVar).lastore()
+                ._var(ALOAD, pVar)._var(ILOAD, dstVar)
+                ._var(LLOAD, keyLongVar)._long(0xFFFFFFFF00000000L).land()
+                ._var(ILOAD, encIntVar).i2l()._long(0xFFFFFFFFL).land()
+                .lor()
+                .lastore();
+    }
+
+    private static void emitWbIntCall(
+            InsnBuilder b,
+            int jvmOp,
+            JClass vm,
+            JMethod wbEncBin32Method,
+            JMethod wbEncAddSub32Method,
+            JField wbXorField,
+            JField wbAndField,
+            JField wbOrField,
+            VmIsa isa,
+            int eaVar,
+            int kaVar,
+            int ebVar,
+            int kbVar,
+            int knVar
+    ) {
+        if (jvmOp == IADD || jvmOp == ISUB) {
+            b._var(ILOAD, eaVar)._var(ILOAD, kaVar)
+                    ._var(ILOAD, ebVar)._var(ILOAD, kbVar)
+                    ._var(ILOAD, knVar)._int(jvmOp == ISUB ? 1 : 0)
+                    .method(INVOKESTATIC, vm.name(), wbEncAddSub32Method.name(), wbEncAddSub32Method.desc());
+        } else {
+            JField tbl = jvmOp == IXOR ? wbXorField : (jvmOp == IAND ? wbAndField : wbOrField);
+            int om = jvmOp == IXOR ? isa.wbOmXor : (jvmOp == IAND ? isa.wbOmAnd : isa.wbOmOr);
+            b.field(GETSTATIC, vm.name(), tbl.name(), tbl.desc())
+                    ._int(om)
+                    ._var(ILOAD, eaVar)._var(ILOAD, kaVar)
+                    ._var(ILOAD, ebVar)._var(ILOAD, kbVar)
+                    ._var(ILOAD, knVar)
+                    .method(INVOKESTATIC, vm.name(), wbEncBin32Method.name(), wbEncBin32Method.desc());
+        }
+    }
+
+    private static void emitIntWbAliases(
+            InsnBuilder b,
+            LabelNode[] lbls,
+            LabelNode loop,
+            int jvmOp,
+            JClass vm,
+            JMethod fetchMethod,
+            JMethod nextKeyMethod,
+            JMethod wbEncBin32Method,
+            JMethod wbEncAddSub32Method,
+            JField wbXorField,
+            JField wbAndField,
+            JField wbOrField,
+            VmIsa isa,
+            int codeVar,
+            int stateVar,
+            int tokVar,
+            int saccBoxVar,
+            int pVar,
+            int mVar,
+            int a0,
+            int a1,
+            int a2,
+            int eaVar,
+            int kaVar,
+            int ebVar,
+            int kbVar,
+            int kmVar,
+            int emVar,
+            int nkVar
+    ) {
+        for (int i = 0; i < lbls.length; i++) {
+            b.label(lbls[i]);
+            emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a0);
+            emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a1);
+            emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a2);
+            b._var(ALOAD, pVar)._var(ILOAD, a1).laload().l2i()._var(ISTORE, eaVar)
+                    ._var(ALOAD, mVar)._var(ILOAD, a1).laload().l2i()._var(ISTORE, kaVar)
+                    ._var(ALOAD, pVar)._var(ILOAD, a2).laload().l2i()._var(ISTORE, ebVar)
+                    ._var(ALOAD, mVar)._var(ILOAD, a2).laload().l2i()._var(ISTORE, kbVar);
+            boolean useBlinded = (i == 2 && (jvmOp == IADD || jvmOp == ISUB || jvmOp == IXOR))
+                    || (i == 1 && jvmOp == ISUB);
+            if (!useBlinded) {
+                b._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)._int(i * 5).ixor()
+                        .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                        ._var(LSTORE, nkVar)
+                        ._var(LLOAD, nkVar).l2i()._var(ISTORE, kmVar);
+                if (i == 1 && (jvmOp == IADD || jvmOp == IXOR || jvmOp == IAND || jvmOp == IOR)) {
+                    emitWbIntCall(b, jvmOp, vm, wbEncBin32Method, wbEncAddSub32Method, wbXorField, wbAndField, wbOrField,
+                            isa, ebVar, kbVar, eaVar, kaVar, kmVar);
+                } else {
+                    emitWbIntCall(b, jvmOp, vm, wbEncBin32Method, wbEncAddSub32Method, wbXorField, wbAndField, wbOrField,
+                            isa, eaVar, kaVar, ebVar, kbVar, kmVar);
+                }
+                b._var(ISTORE, emVar);
+                emitEncodedStoreIntRaw(b, pVar, mVar, a0, emVar, nkVar);
+            } else {
+                b._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a1)
+                        .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                        .l2i()._var(ISTORE, kmVar)
+                        ._var(ALOAD, saccBoxVar)._int(0).laload().l2i()
+                        ._var(ILOAD, kmVar).ixor()._var(ISTORE, emVar)
+                        ._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a2)
+                        .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                        ._var(LSTORE, nkVar);
+                int firstOp = (jvmOp == IXOR) ? IXOR : ((jvmOp == ISUB && i == 1) ? ISUB : IADD);
+                int secondOp = (jvmOp == IXOR) ? IXOR : ((jvmOp == IADD) ? ISUB : firstOp);
+                b._var(LLOAD, nkVar).l2i()._var(ISTORE, a1);
+                emitWbIntCall(b, firstOp, vm, wbEncBin32Method, wbEncAddSub32Method, wbXorField, wbAndField, wbOrField,
+                        isa, eaVar, kaVar, emVar, kmVar, a1);
+                b._var(ISTORE, eaVar)
+                        ._var(ILOAD, a1)._var(ISTORE, kaVar)
+                        ._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)._int(9).ixor()
+                        .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                        .l2i()._var(ISTORE, a2);
+                emitWbIntCall(b, secondOp, vm, wbEncBin32Method, wbEncAddSub32Method, wbXorField, wbAndField, wbOrField,
+                        isa, ebVar, kbVar, emVar, kmVar, a2);
+                b._var(ISTORE, ebVar)
+                        ._var(ILOAD, a2)._var(ISTORE, kbVar)
+                        ._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)
+                        .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                        ._var(LSTORE, nkVar)
+                        ._var(LLOAD, nkVar).l2i()._var(ISTORE, kmVar);
+                emitWbIntCall(b, jvmOp, vm, wbEncBin32Method, wbEncAddSub32Method, wbXorField, wbAndField, wbOrField,
+                        isa, eaVar, kaVar, ebVar, kbVar, kmVar);
+                b._var(ISTORE, emVar);
+                emitEncodedStoreIntRaw(b, pVar, mVar, a0, emVar, nkVar);
+            }
+            b._goto(loop);
+        }
+    }
+
+    private static void emitLongWbAliases(
+            InsnBuilder b,
+            LabelNode[] lbls,
+            LabelNode loop,
+            int jvmOp,
+            JClass vm,
+            JMethod fetchMethod,
+            JMethod nextKeyMethod,
+            JMethod wbEncXor64Method,
+            JMethod wbEncAddSub64Method,
+            int codeVar,
+            int stateVar,
+            int tokVar,
+            int saccBoxVar,
+            int pVar,
+            int mVar,
+            int a0,
+            int a1,
+            int a2,
+            int nkVar,
+            int erVar
+    ) {
+        for (int i = 0; i < lbls.length; i++) {
+            b.label(lbls[i]);
+            emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a0);
+            emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a1);
+            emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a2);
+            b._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)._int(i * 7).ixor()
+                    .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                    ._var(LSTORE, nkVar);
+            boolean swap = (i == 1 && (jvmOp == LADD || jvmOp == LXOR));
+            int first = swap ? a2 : a1;
+            int second = swap ? a1 : a2;
+            b._var(ALOAD, pVar)._var(ILOAD, first).laload()
+                    ._var(ALOAD, mVar)._var(ILOAD, first).laload()
+                    ._var(ALOAD, pVar)._var(ILOAD, second).laload()
+                    ._var(ALOAD, mVar)._var(ILOAD, second).laload()
+                    ._var(LLOAD, nkVar);
+            if (jvmOp == LXOR) {
+                b.method(INVOKESTATIC, vm.name(), wbEncXor64Method.name(), wbEncXor64Method.desc());
+            } else {
+                b._int(jvmOp == LSUB ? 1 : 0)
+                        .method(INVOKESTATIC, vm.name(), wbEncAddSub64Method.name(), wbEncAddSub64Method.desc());
+            }
+            b._var(LSTORE, erVar)
+                    ._var(ALOAD, mVar)._var(ILOAD, a0)._var(LLOAD, nkVar).lastore()
+                    ._var(ALOAD, pVar)._var(ILOAD, a0)._var(LLOAD, erVar).lastore()
+                    ._goto(loop);
+        }
+    }
+
+    private static void emitFusedWbIntOp(
+            InsnBuilder b,
+            LabelNode lbl,
+            LabelNode loop,
+            int opA,
+            int opB,
+            JClass vm,
+            JMethod fetchMethod,
+            JMethod nextKeyMethod,
+            JMethod wbEncBin32Method,
+            JMethod wbEncAddSub32Method,
+            JField wbXorField,
+            VmIsa isa,
+            int codeVar,
+            int stateVar,
+            int tokVar,
+            int saccBoxVar,
+            int pVar,
+            int mVar,
+            int a0,
+            int a1,
+            int a2,
+            int a3,
+            int a4,
+            int a5,
+            int erVar,
+            int nkVar
+    ) {
+        b.label(lbl);
+        emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a0);
+        emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a1);
+        emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a2);
+        emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a3);
+        emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a4);
+        emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a5);
+
+        b._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)
+                .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                ._var(LSTORE, nkVar);
+        if (opA == IADD) {
+            b._var(ALOAD, pVar)._var(ILOAD, a1).laload().l2i()
+                    ._var(ALOAD, mVar)._var(ILOAD, a1).laload().l2i()
+                    ._var(ALOAD, pVar)._var(ILOAD, a2).laload().l2i()
+                    ._var(ALOAD, mVar)._var(ILOAD, a2).laload().l2i()
+                    ._var(LLOAD, nkVar).l2i()._int(0)
+                    .method(INVOKESTATIC, vm.name(), wbEncAddSub32Method.name(), wbEncAddSub32Method.desc());
+        } else {
+            b.field(GETSTATIC, vm.name(), wbXorField.name(), wbXorField.desc())._int(isa.wbOmXor)
+                    ._var(ALOAD, pVar)._var(ILOAD, a1).laload().l2i()
+                    ._var(ALOAD, mVar)._var(ILOAD, a1).laload().l2i()
+                    ._var(ALOAD, pVar)._var(ILOAD, a2).laload().l2i()
+                    ._var(ALOAD, mVar)._var(ILOAD, a2).laload().l2i()
+                    ._var(LLOAD, nkVar).l2i()
+                    .method(INVOKESTATIC, vm.name(), wbEncBin32Method.name(), wbEncBin32Method.desc());
+        }
+        b._var(ISTORE, erVar);
+        emitEncodedStoreIntRaw(b, pVar, mVar, a0, erVar, nkVar);
+
+        b._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a3)
+                .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                ._var(LSTORE, nkVar);
+        if (opB == IADD) {
+            b._var(ALOAD, pVar)._var(ILOAD, a4).laload().l2i()
+                    ._var(ALOAD, mVar)._var(ILOAD, a4).laload().l2i()
+                    ._var(ALOAD, pVar)._var(ILOAD, a5).laload().l2i()
+                    ._var(ALOAD, mVar)._var(ILOAD, a5).laload().l2i()
+                    ._var(LLOAD, nkVar).l2i()._int(0)
+                    .method(INVOKESTATIC, vm.name(), wbEncAddSub32Method.name(), wbEncAddSub32Method.desc());
+        } else {
+            b.field(GETSTATIC, vm.name(), wbXorField.name(), wbXorField.desc())._int(isa.wbOmXor)
+                    ._var(ALOAD, pVar)._var(ILOAD, a4).laload().l2i()
+                    ._var(ALOAD, mVar)._var(ILOAD, a4).laload().l2i()
+                    ._var(ALOAD, pVar)._var(ILOAD, a5).laload().l2i()
+                    ._var(ALOAD, mVar)._var(ILOAD, a5).laload().l2i()
+                    ._var(LLOAD, nkVar).l2i()
+                    .method(INVOKESTATIC, vm.name(), wbEncBin32Method.name(), wbEncBin32Method.desc());
+        }
+        b._var(ISTORE, erVar);
+        emitEncodedStoreIntRaw(b, pVar, mVar, a3, erVar, nkVar);
+        b._goto(loop);
     }
 
     private static void emitIntMbaCore(InsnBuilder b, int jvmOp, int variant, VmIsa isa, int xVar, int yVar) {
@@ -1744,6 +2400,8 @@ public final class VmRuntimeGenerator implements Opcodes {
             int jvmOp,
             JClass vm,
             JMethod fetchMethod,
+            JMethod nextKeyMethod,
+            int saccBoxVar,
             VmIsa isa,
             int codeVar,
             int stateVar,
@@ -1768,7 +2426,7 @@ public final class VmRuntimeGenerator implements Opcodes {
             emitEncodedReadInt(b, pVar, mVar, a2);
             b._var(ISTORE, tmpI1);
             emitIntMbaCore(b, jvmOp, i, isa, tmpI0, tmpI1);
-            emitEncodedStoreInt(b, pVar, mVar, stateVar, isa, a0, tmpL0, tmpL1);
+            emitEncodedStoreInt(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a0, tmpL0, tmpL1);
             b._goto(loop);
         }
     }
@@ -1783,6 +2441,8 @@ public final class VmRuntimeGenerator implements Opcodes {
             int varB,
             JClass vm,
             JMethod fetchMethod,
+            JMethod nextKeyMethod,
+            int saccBoxVar,
             VmIsa isa,
             int codeVar,
             int stateVar,
@@ -1813,14 +2473,14 @@ public final class VmRuntimeGenerator implements Opcodes {
         emitEncodedReadInt(b, pVar, mVar, a2);
         b._var(ISTORE, tmpI1);
         emitIntMbaCore(b, opA, varA, isa, tmpI0, tmpI1);
-        emitEncodedStoreInt(b, pVar, mVar, stateVar, isa, a0, tmpL0, tmpL1);
+        emitEncodedStoreInt(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a0, tmpL0, tmpL1);
 
         emitEncodedReadInt(b, pVar, mVar, a4);
         b._var(ISTORE, tmpI0);
         emitEncodedReadInt(b, pVar, mVar, a5);
         b._var(ISTORE, tmpI1);
         emitIntMbaCore(b, opB, varB, isa, tmpI0, tmpI1);
-        emitEncodedStoreInt(b, pVar, mVar, stateVar, isa, a3, tmpL0, tmpL1);
+        emitEncodedStoreInt(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a3, tmpL0, tmpL1);
         b._goto(loop);
     }
 
@@ -1831,7 +2491,8 @@ public final class VmRuntimeGenerator implements Opcodes {
             int jvmOp,
             JClass vm,
             JMethod fetchMethod,
-            VmIsa isa,
+            JMethod nextKeyMethod,
+            int saccBoxVar,
             int codeVar,
             int stateVar,
             int tokVar,
@@ -1850,79 +2511,8 @@ public final class VmRuntimeGenerator implements Opcodes {
         emitEncodedReadInt(b, pVar, mVar, a1);
         emitEncodedReadInt(b, pVar, mVar, a2);
         b.add(new InsnNode(jvmOp));
-        emitEncodedStoreInt(b, pVar, mVar, stateVar, isa, a0, tmpL0, tmpL1);
+        emitEncodedStoreInt(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a0, tmpL0, tmpL1);
         b._goto(loop);
-    }
-
-    private static void emitLongMbaCore(InsnBuilder b, int jvmOp, int variant, int xVar, int yVar) {
-        switch (jvmOp) {
-            case LADD -> {
-                switch (variant % 3) {
-                    case 0 -> b._var(LLOAD, xVar)._var(LLOAD, yVar).lxor()
-                            ._var(LLOAD, xVar)._var(LLOAD, yVar).land()._int(1).lshl().ladd();
-                    case 1 -> b._var(LLOAD, xVar)._var(LLOAD, yVar).lor()
-                            ._var(LLOAD, xVar)._var(LLOAD, yVar).land().ladd();
-                    default -> b._var(LLOAD, xVar)._var(LLOAD, yVar).lor()._int(1).lshl()
-                            ._var(LLOAD, xVar)._var(LLOAD, yVar).lxor().lsub();
-                }
-            }
-            case LSUB -> {
-                switch (variant % 3) {
-                    case 0 -> b._var(LLOAD, xVar)._var(LLOAD, yVar).lxor()
-                            ._var(LLOAD, xVar)._long(-1L).lxor()._var(LLOAD, yVar).land()._int(1).lshl().lsub();
-                    case 1 -> b._var(LLOAD, xVar)._var(LLOAD, yVar)._long(-1L).lxor().land()._int(1).lshl()
-                            ._var(LLOAD, xVar)._var(LLOAD, yVar).lxor().lsub();
-                    default -> b._var(LLOAD, xVar)._var(LLOAD, yVar)._long(-1L).lxor().ladd()._long(1L).ladd();
-                }
-            }
-            case LXOR -> {
-                switch (variant % 3) {
-                    case 0 -> b._var(LLOAD, xVar)._var(LLOAD, yVar).lor()
-                            ._var(LLOAD, xVar)._var(LLOAD, yVar).land().lsub();
-                    case 1 -> b._var(LLOAD, xVar)._var(LLOAD, yVar).ladd()
-                            ._var(LLOAD, xVar)._var(LLOAD, yVar).land()._int(1).lshl().lsub();
-                    default -> b._var(LLOAD, xVar)._var(LLOAD, yVar).lor()
-                            ._var(LLOAD, xVar)._var(LLOAD, yVar).land()._long(-1L).lxor().land();
-                }
-            }
-            default -> b._var(LLOAD, xVar)._var(LLOAD, yVar).add(new InsnNode(jvmOp));
-        }
-    }
-
-    private static void emitLongMbaAliases(
-            InsnBuilder b,
-            LabelNode[] lbls,
-            LabelNode loop,
-            int jvmOp,
-            JClass vm,
-            JMethod fetchMethod,
-            VmIsa isa,
-            int codeVar,
-            int stateVar,
-            int tokVar,
-            int pVar,
-            int mVar,
-            int a0,
-            int a1,
-            int a2,
-            int tmpL0,
-            int tmpL1,
-            int tmpL2,
-            int tmpL3
-    ) {
-        for (int i = 0; i < lbls.length; i++) {
-            b.label(lbls[i]);
-            emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a0);
-            emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a1);
-            emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a2);
-            emitEncodedReadLong(b, pVar, mVar, a1);
-            b._var(LSTORE, tmpL2);
-            emitEncodedReadLong(b, pVar, mVar, a2);
-            b._var(LSTORE, tmpL3);
-            emitLongMbaCore(b, jvmOp, i, tmpL2, tmpL3);
-            emitEncodedStoreLong(b, pVar, mVar, stateVar, isa, a0, tmpL0, tmpL1);
-            b._goto(loop);
-        }
     }
 
     private static void emitLongBinOp(
@@ -1933,7 +2523,8 @@ public final class VmRuntimeGenerator implements Opcodes {
             boolean shiftRhsInt,
             JClass vm,
             JMethod fetchMethod,
-            VmIsa isa,
+            JMethod nextKeyMethod,
+            int saccBoxVar,
             int codeVar,
             int stateVar,
             int tokVar,
@@ -1955,7 +2546,7 @@ public final class VmRuntimeGenerator implements Opcodes {
             b.l2i();
         }
         b.add(new InsnNode(jvmOp));
-        emitEncodedStoreLong(b, pVar, mVar, stateVar, isa, a0, tmpL0, tmpL1);
+        emitEncodedStoreLong(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a0, tmpL0, tmpL1);
         b._goto(loop);
     }
 }

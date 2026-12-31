@@ -1,5 +1,15 @@
 # Changelog
 
+## v3.1.0
+
+### Added
+- **Zero-unmasking encoded-domain whitebox VM ALU (`VmIsa`, `VmRuntimeGenerator`)**: Packed 6 build-unique encrypted static `int[]` tables into the generated VM runtime (2-share masked 256-byte S-box `sboxS0`/`sboxS1` plus nibble whitebox tables `wbXor`, `wbAnd`, `wbOr`, `wbAdd`) unpacked in `<clinit>`. Added `sboxArx64`, `nextRegKey`, and encoded-domain nibble ALU helpers (`wbEncBin32`, `wbEncAddSub32`, `wbEncXor64`, `wbEncAddSub64`) operating directly on `(ea, ka, eb, kb, knew)` with zero plaintext operand or result materialization. Seeded a per-frame `long[1] saccBoxVar` from live caller token, method ID, and method arguments across 4 S-box-ARX rounds, routing all aliases of `IADD`, `ISUB`, `IXOR`, `IAND`, `IOR`, `IINC`, `LADD`, `LSUB`, `LXOR`, `FUSED_IADD_IXOR`, and `FUSED_IXOR_IADD` through distinct blinded-mask whitebox paths.
+- **Input-entangled `paccVar` in CFG flattening (`ControlFlowFlatteningTransformer`)**: Seeds a 32-bit `paccVar` from primitive integer/long method arguments via 2 ARX rounds, masking `stVar ^ paccVar` and stepping `paccVar` on every transition so static CFG reconstruction cannot invert state IDs without input context.
+- **Per-method `int[4]` array scratchpad bounce in JVM MBA (`ArithmeticObfuscationTransformer`)**: Allocates a method-head `int[4] mbaMem` array for non-constructor methods and routes synthesized integer MBA intermediates through XOR-masked `mbaMem[(z ^ slotSalt) & 3]` `IASTORE`/`IALOAD` bounces, breaking pure-stack SSA linear MBA simplifiers while staying clean under ASM `CheckClassAdapter`.
+
+### Fixed
+- **CFF local normalization with pre-salt initialized locals (`ControlFlowFlatteningTransformer`)**: Tracks locals stored prior to `saltStoreInsn` (`storedBeforeSalt`) and excludes them from zero/null normalization so `mbaMem` stays initialized across flattened dispatchers and try-catch blocks.
+
 ## v3.0.0
 
 ### Added

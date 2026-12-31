@@ -57,7 +57,8 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                     continue;
 
                 int origMaxLocals = method.maxLocals();
-                int intA = -1, intB = -1, intTmp = -1;
+                int intA = -1, intB = -1, intTmp = -1, mbaMem = -1;
+                boolean canUseMbaMem = !"<init>".equals(method.name());
                 int longA = -1, longB = -1, longD = -1, longU = -1;
                 int seen = 0;
                 int replaced = 0;
@@ -80,12 +81,15 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                             intA = method.allocVar(Type.INT_TYPE);
                             intB = method.allocVar(Type.INT_TYPE);
                             intTmp = method.allocVar(Type.INT_TYPE);
+                            if (canUseMbaMem) {
+                                mbaMem = method.allocVar(Type.getType("[I"));
+                            }
                         }
                         int zSlot = findLiveIntLocal(method, frame, origMaxLocals, rng);
                         var mba = new InsnList();
                         mba.add(new VarInsnNode(ILOAD, inc.var));
                         mba.add(ASMUtils.pushInt(inc.incr));
-                        mba.add(buildIntMba(IADD, intA, intB, intTmp, zSlot, rng, nested.value(), quadratic.value(), threeVar.value()));
+                        mba.add(buildIntMba(IADD, intA, intB, intTmp, zSlot, mbaMem, rng, nested.value(), quadratic.value(), threeVar.value()));
                         mba.add(new VarInsnNode(ISTORE, inc.var));
                         method.insns().insertBefore(insn, mba);
                         method.insns().remove(insn);
@@ -132,14 +136,20 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                             intA = method.allocVar(Type.INT_TYPE);
                             intB = method.allocVar(Type.INT_TYPE);
                             intTmp = method.allocVar(Type.INT_TYPE);
+                            if (canUseMbaMem) {
+                                mbaMem = method.allocVar(Type.getType("[I"));
+                            }
                         }
                         int zSlot = findLiveIntLocal(method, frame, origMaxLocals, rng);
-                        mba = buildIntMba(op, intA, intB, intTmp, zSlot, rng, nested.value(), quadratic.value(), threeVar.value());
+                        mba = buildIntMba(op, intA, intB, intTmp, zSlot, mbaMem, rng, nested.value(), quadratic.value(), threeVar.value());
                     } else if (isExtIntOp) {
                         if (intA == -1) {
                             intA = method.allocVar(Type.INT_TYPE);
                             intB = method.allocVar(Type.INT_TYPE);
                             intTmp = method.allocVar(Type.INT_TYPE);
+                            if (canUseMbaMem) {
+                                mbaMem = method.allocVar(Type.getType("[I"));
+                            }
                         }
                         int zSlot = findLiveIntLocal(method, frame, origMaxLocals, rng);
                         mba = buildExtendedIntMba(op, intA, intB, intTmp, zSlot, rng, quadratic.value());
@@ -156,6 +166,15 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                     method.insns().insertBefore(insn, mba);
                     method.insns().remove(insn);
                     replaced++;
+                }
+
+                if (mbaMem != -1) {
+                    var initMem = new InsnList();
+                    initMem.add(new LabelNode());
+                    initMem.add(new InsnNode(ICONST_4));
+                    initMem.add(new IntInsnNode(NEWARRAY, T_INT));
+                    initMem.add(new VarInsnNode(ASTORE, mbaMem));
+                    method.insns().insert(initMem);
                 }
 
                 if (replaced > 0) {
@@ -330,8 +349,34 @@ public class ArithmeticObfuscationTransformer extends Transformer {
         return list;
     }
 
+    private static void emitAliasedMemBounce(InsnList list, int idxSlot, int tmpSlot, int zSlot, int mbaMemSlot, Random rng) {
+        if (mbaMemSlot < 0 || zSlot < 0) {
+            return;
+        }
+        int slotSalt = rng.nextInt() | 1;
+        int memMask = rng.nextInt() | 1;
+        list.add(new VarInsnNode(ISTORE, tmpSlot));
+        list.add(new VarInsnNode(ILOAD, zSlot));
+        list.add(ASMUtils.pushInt(slotSalt));
+        list.add(new InsnNode(IXOR));
+        list.add(new InsnNode(ICONST_3));
+        list.add(new InsnNode(IAND));
+        list.add(new VarInsnNode(ISTORE, idxSlot));
+        list.add(new VarInsnNode(ALOAD, mbaMemSlot));
+        list.add(new VarInsnNode(ILOAD, idxSlot));
+        list.add(new VarInsnNode(ILOAD, tmpSlot));
+        list.add(ASMUtils.pushInt(memMask));
+        list.add(new InsnNode(IXOR));
+        list.add(new InsnNode(IASTORE));
+        list.add(new VarInsnNode(ALOAD, mbaMemSlot));
+        list.add(new VarInsnNode(ILOAD, idxSlot));
+        list.add(new InsnNode(IALOAD));
+        list.add(ASMUtils.pushInt(memMask));
+        list.add(new InsnNode(IXOR));
+    }
+
     private static InsnList buildIntMba(
-            int op, int a, int b, int tmp, int z,
+            int op, int a, int b, int tmp, int z, int mbaMem,
             Random rng, boolean allowNested, boolean useQuad, boolean useThreeVar
     ) {
         var list = new InsnList();
@@ -449,6 +494,7 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                 }
                 default -> {}
             }
+            emitAliasedMemBounce(list, a, tmp, z, mbaMem, rng);
             if (useQuad && rng.nextInt(3) == 0) {
                 emitQuadWrap32(list, tmp, rng);
             }
@@ -621,6 +667,7 @@ public class ArithmeticObfuscationTransformer extends Transformer {
             default -> {}
         }
 
+        emitAliasedMemBounce(list, a, tmp, z, mbaMem, rng);
         if (allowNested) {
             if (useQuad && rng.nextBoolean()) {
                 emitQuadWrap32(list, tmp, rng);

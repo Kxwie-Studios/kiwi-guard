@@ -19,6 +19,21 @@ public final class VmIsa {
     public final int imulBlindA;
     public final int imulBlindB;
     public final MathPermutations.ArxMix64 arxMix;
+    public final long sboxMul;
+    public final int sboxRot;
+    public final int[] sboxS0 = new int[256];
+    public final int[] sboxS1 = new int[256];
+    public final int wbIa;
+    public final int wbIb;
+    public final int wbOmXor;
+    public final int wbOmAnd;
+    public final int wbOmOr;
+    public final int wbOmAdd;
+    public final int wbEm;
+    public final int[] wbXor = new int[256];
+    public final int[] wbAnd = new int[256];
+    public final int[] wbOr = new int[256];
+    public final int[] wbAdd = new int[512];
 
     public final int opPmov;
     public final int opRmov;
@@ -105,6 +120,50 @@ public final class VmIsa {
         this.imulBlindA = rng.nextInt() | 1;
         this.imulBlindB = rng.nextInt() | 1;
         this.arxMix = MathPermutations.ArxMix64.random(rng);
+
+        long sbm = rng.nextLong() | 1L;
+        this.sboxMul = (sbm == 1L || sbm == -1L) ? 0x517CC1B727220A95L : sbm;
+        this.sboxRot = 7 + rng.nextInt(45);
+        int[] perm = new int[256];
+        for (int i = 0; i < 256; i++) perm[i] = i;
+        for (int i = 255; i > 0; i--) {
+            int j = rng.nextInt(i + 1);
+            int tmp = perm[i];
+            perm[i] = perm[j];
+            perm[j] = tmp;
+        }
+        for (int i = 0; i < 256; i++) {
+            int m = rng.nextInt(256);
+            this.sboxS0[i] = m;
+            this.sboxS1[i] = perm[i] ^ m;
+        }
+
+        this.wbIa = rng.nextInt(16);
+        this.wbIb = rng.nextInt(16);
+        this.wbOmXor = rng.nextInt(16);
+        this.wbOmAnd = rng.nextInt(16);
+        this.wbOmOr = rng.nextInt(16);
+        this.wbOmAdd = rng.nextInt(16);
+        this.wbEm = rng.nextInt(256);
+        for (int a = 0; a < 16; a++) {
+            for (int b = 0; b < 16; b++) {
+                int idx = ((a ^ this.wbIa) << 4) | (b ^ this.wbIb);
+                this.wbXor[idx] = (((a ^ b) ^ this.wbOmXor) ^ this.wbEm) & 0xFF;
+                this.wbAnd[idx] = (((a & b) ^ this.wbOmAnd) ^ this.wbEm) & 0xFF;
+                this.wbOr[idx] = (((a | b) ^ this.wbOmOr) ^ this.wbEm) & 0xFF;
+            }
+        }
+        for (int c = 0; c < 2; c++) {
+            for (int a = 0; a < 16; a++) {
+                for (int b = 0; b < 16; b++) {
+                    int sum = a + b + c;
+                    int nib = sum & 0xF;
+                    int cout = (sum >>> 4) & 1;
+                    int idx = ((c ^ (this.wbIa & 1)) << 8) | ((a ^ this.wbIa) << 4) | (b ^ this.wbIb);
+                    this.wbAdd[idx] = (((cout << 4) | (nib ^ this.wbOmAdd)) ^ this.wbEm) & 0xFF;
+                }
+            }
+        }
 
         var used = new HashSet<Integer>();
         this.opPmov = alloc(rng, used);

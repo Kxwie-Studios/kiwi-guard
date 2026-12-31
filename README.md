@@ -9,7 +9,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square" alt="License: MIT" /></a>
   </p>
   <p>
-    25-pass bytecode obfuscator with hierarchy-aware renaming, ephemeral <code>StackWalker</code> string decryption, static constant array shielding, quadratic MBA arithmetic, rolling-key control-flow flattening, live stackless trap dispatch, and a per-build register-based Mini-VM virtualizer. Keeps Fabric, Quilt, NeoForge, and Mixin metadata intact, verifies output with ASM <code>CheckClassAdapter</code>, and ships a ProGuard stack-trace retracer.
+    25-pass bytecode obfuscator with hierarchy-aware renaming, ephemeral <code>StackWalker</code> string decryption, static constant array shielding, aliased-memory quadratic MBA arithmetic, input-entangled rolling-key control-flow flattening, live stackless trap dispatch, and a per-build encoded-domain whitebox register Mini-VM virtualizer. Keeps Fabric, Quilt, NeoForge, and Mixin metadata intact, verifies output with ASM <code>CheckClassAdapter</code>, and ships a ProGuard stack-trace retracer.
   </p>
   <p>
     <a href="https://github.com/Kxwie-Studios/kiwi-guard/releases/latest">Releases</a> ·
@@ -35,7 +35,7 @@ The repository includes the Maven Wrapper, so a local Maven installation is not 
 .\mvnw.cmd package
 ```
 
-This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fabric/Quilt/Mixin/Forge/NeoForge/SPI mod verification, virtualized Feistel keygen tests, and Java 17+ `sealed`/`record`/Multi-Release/serialization checks) and outputs a shaded JAR at `target/kiwi-guard-3.0.0.jar`.
+This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fabric/Quilt/Mixin/Forge/NeoForge/SPI mod verification, virtualized Feistel keygen tests, and Java 17+ `sealed`/`record`/Multi-Release/serialization checks) and outputs a shaded JAR at `target/kiwi-guard-3.1.0.jar`.
 
 ```bash
 ./mvnw test
@@ -46,9 +46,9 @@ This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fab
 ### Direct CLI Mode (no config file required)
 
 ```bash
-java -jar kiwi-guard-3.0.0.jar --in=app.jar --out=app-obf.jar --preset=strong --mapOut=proguard.map --verify
-java -jar kiwi-guard-3.0.0.jar --in=app.jar --out=app-max.jar --preset=max --verify
-java -jar kiwi-guard-3.0.0.jar --retrace=proguard.map --trace=crash.log
+java -jar kiwi-guard-3.1.0.jar --in=app.jar --out=app-obf.jar --preset=strong --mapOut=proguard.map --verify
+java -jar kiwi-guard-3.1.0.jar --in=app.jar --out=app-max.jar --preset=max --verify
+java -jar kiwi-guard-3.1.0.jar --retrace=proguard.map --trace=crash.log
 ```
 
 Available presets: `standard` (default), `strong`, `mod` (Fabric/Quilt/Mixin/Forge safe), and `max` (enables bytecode virtualization, static array shielding, method merging, live trap dispatch, density-1 quadratic MBA, and rolling-key flattening).
@@ -58,8 +58,8 @@ Available presets: `standard` (default), `strong`, `mod` (Fabric/Quilt/Mixin/For
 Generate a starter `workspace/config.json` and `workspace/exclusions.json`, or edit your own:
 
 ```bash
-java -jar kiwi-guard-3.0.0.jar --init
-java -jar kiwi-guard-3.0.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
+java -jar kiwi-guard-3.1.0.jar --init
+java -jar kiwi-guard-3.1.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
 ```
 
 ### CLI Options

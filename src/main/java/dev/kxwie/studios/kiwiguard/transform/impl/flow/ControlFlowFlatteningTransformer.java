@@ -252,9 +252,25 @@ public class ControlFlowFlatteningTransformer extends Transformer {
         boolean canUseSaltInPrologue = useSalt.value() && method.hasSalt()
                 && (isInitSaltedParam || saltStoreInsn != null);
 
+        var storedBeforeSalt = new HashSet<Integer>();
+        if (saltStoreInsn != null) {
+            for (var insn : method.insns()) {
+                if (insn instanceof VarInsnNode v) {
+                    int op = v.getOpcode();
+                    if (op == ISTORE || op == LSTORE || op == FSTORE || op == DSTORE || op == ASTORE) {
+                        storedBeforeSalt.add(v.var);
+                    }
+                }
+                if (insn == saltStoreInsn) {
+                    break;
+                }
+            }
+        }
+
         var toNormalize = new ArrayList<int[]>();
         for (int v = argSlots; v < origMaxLocals; v++) {
             if (v == saltLocal && saltStoreInsn != null) continue;
+            if (storedBeforeSalt.contains(v)) continue;
             if (!liveAtAnyFlattened[v]) continue;
             if (localKind[v] <= 0) return false;
             toNormalize.add(new int[]{v, localKind[v]});
@@ -298,6 +314,8 @@ public class ControlFlowFlatteningTransformer extends Transformer {
         int stVar = method.allocVar(Type.INT_TYPE);
         int rkVar = method.allocVar(Type.INT_TYPE);
         int shadowVar = method.allocVar(Type.INT_TYPE);
+        int paccVar = method.allocVar(Type.INT_TYPE);
+        int tmpStVar = method.allocVar(Type.INT_TYPE);
 
         int oddMul = rng.nextInt() | 1;
         if (oddMul == 1 || oddMul == -1) oddMul = 0x5BD1E995;
@@ -363,6 +381,9 @@ public class ControlFlowFlatteningTransformer extends Transformer {
         prologue.add(new VarInsnNode(ISTORE, rkVar));
         prologue.add(ASMUtils.pushInt(rng.nextInt()));
         prologue.add(new VarInsnNode(ISTORE, shadowVar));
+        prologue.add(ASMUtils.pushInt(0));
+        prologue.add(new VarInsnNode(ISTORE, tmpStVar));
+        emitPathAccPrologue(prologue, method, paccVar, rng);
 
         var rebuilt = new InsnList();
         boolean prologueInserted = false;
@@ -406,7 +427,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
                         }
                     }
                     emitExternalEntry(rebuilt, context, method, block, blockSt.get(block), blockRk.get(block),
-                            stVar, rkVar, dispatcher, canUseSaltInPrologue, rng);
+                            stVar, rkVar, paccVar, dispatcher, canUseSaltInPrologue, rng);
                     continue;
                 }
                 rebuilt.add(prologue);
@@ -417,7 +438,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
                 method.insns().remove(block.label());
                 rebuilt.add(block.label());
                 emitExternalEntry(rebuilt, context, method, block, blockSt.get(block), blockRk.get(block),
-                        stVar, rkVar, dispatcher, canUseSaltInPrologue && method.canSalt(block), rng);
+                        stVar, rkVar, paccVar, dispatcher, canUseSaltInPrologue && method.canSalt(block), rng);
             }
         }
 
@@ -466,7 +487,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
                 var target = flattenedByLabel.get(jmp.label);
                 if (target != null) {
                     emitSpillStoreIfNeeded(rebuilt, target, blockSpillSlots, blockSpillTypes);
-                    emitRollingTransition(rebuilt, curRk, blockSt.get(target), blockRk.get(target), stVar, rkVar, dispatcher, rng);
+                    emitRollingTransition(rebuilt, curRk, blockSt.get(target), blockRk.get(target), stVar, rkVar, paccVar, dispatcher, rng);
                 } else {
                     rebuilt.add(new JumpInsnNode(GOTO, jmp.label));
                 }
@@ -486,7 +507,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
 
                 if (fallTarget != null) {
                     emitSpillStoreIfNeeded(rebuilt, fallTarget, blockSpillSlots, blockSpillTypes);
-                    emitRollingTransition(rebuilt, curRk, blockSt.get(fallTarget), blockRk.get(fallTarget), stVar, rkVar, dispatcher, rng);
+                    emitRollingTransition(rebuilt, curRk, blockSt.get(fallTarget), blockRk.get(fallTarget), stVar, rkVar, paccVar, dispatcher, rng);
                 } else if (fallBlock != null) {
                     rebuilt.add(new JumpInsnNode(GOTO, fallBlock.label()));
                 }
@@ -494,7 +515,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
                 rebuilt.add(takenLbl);
                 if (takenTarget != null) {
                     emitSpillStoreIfNeeded(rebuilt, takenTarget, blockSpillSlots, blockSpillTypes);
-                    emitRollingTransition(rebuilt, curRk, blockSt.get(takenTarget), blockRk.get(takenTarget), stVar, rkVar, dispatcher, rng);
+                    emitRollingTransition(rebuilt, curRk, blockSt.get(takenTarget), blockRk.get(takenTarget), stVar, rkVar, paccVar, dispatcher, rng);
                 } else {
                     rebuilt.add(new JumpInsnNode(GOTO, jmp.label));
                 }
@@ -505,9 +526,9 @@ public class ControlFlowFlatteningTransformer extends Transformer {
                 }
                 method.insns().remove(last);
                 var remapped = new HashMap<LabelNode, LabelNode>();
-                ts.dflt = remapSwitchTarget(ts.dflt, flattenedByLabel, remapped, switchTrampolines, curRk, blockSt, blockRk, stVar, rkVar, dispatcher, rng);
+                ts.dflt = remapSwitchTarget(ts.dflt, flattenedByLabel, remapped, switchTrampolines, curRk, blockSt, blockRk, stVar, rkVar, paccVar, dispatcher, rng);
                 for (int i = 0; i < ts.labels.size(); i++) {
-                    ts.labels.set(i, remapSwitchTarget(ts.labels.get(i), flattenedByLabel, remapped, switchTrampolines, curRk, blockSt, blockRk, stVar, rkVar, dispatcher, rng));
+                    ts.labels.set(i, remapSwitchTarget(ts.labels.get(i), flattenedByLabel, remapped, switchTrampolines, curRk, blockSt, blockRk, stVar, rkVar, paccVar, dispatcher, rng));
                 }
                 rebuilt.add(ts);
             } else if (last instanceof LookupSwitchInsnNode ls) {
@@ -517,9 +538,9 @@ public class ControlFlowFlatteningTransformer extends Transformer {
                 }
                 method.insns().remove(last);
                 var remapped = new HashMap<LabelNode, LabelNode>();
-                ls.dflt = remapSwitchTarget(ls.dflt, flattenedByLabel, remapped, switchTrampolines, curRk, blockSt, blockRk, stVar, rkVar, dispatcher, rng);
+                ls.dflt = remapSwitchTarget(ls.dflt, flattenedByLabel, remapped, switchTrampolines, curRk, blockSt, blockRk, stVar, rkVar, paccVar, dispatcher, rng);
                 for (int i = 0; i < ls.labels.size(); i++) {
-                    ls.labels.set(i, remapSwitchTarget(ls.labels.get(i), flattenedByLabel, remapped, switchTrampolines, curRk, blockSt, blockRk, stVar, rkVar, dispatcher, rng));
+                    ls.labels.set(i, remapSwitchTarget(ls.labels.get(i), flattenedByLabel, remapped, switchTrampolines, curRk, blockSt, blockRk, stVar, rkVar, paccVar, dispatcher, rng));
                 }
                 rebuilt.add(ls);
             } else {
@@ -532,7 +553,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
                     var fall = block.defaultBlock();
                     if (candidateSet.contains(fall)) {
                         emitSpillStoreIfNeeded(rebuilt, fall, blockSpillSlots, blockSpillTypes);
-                        emitRollingTransition(rebuilt, curRk, blockSt.get(fall), blockRk.get(fall), stVar, rkVar, dispatcher, rng);
+                        emitRollingTransition(rebuilt, curRk, blockSt.get(fall), blockRk.get(fall), stVar, rkVar, paccVar, dispatcher, rng);
                     } else {
                         rebuilt.add(new JumpInsnNode(GOTO, fall.label()));
                     }
@@ -593,11 +614,15 @@ public class ControlFlowFlatteningTransformer extends Transformer {
 
         rebuilt.add(dispatcher);
         rebuilt.add(new VarInsnNode(ILOAD, stVar));
+        rebuilt.add(new VarInsnNode(ILOAD, paccVar));
+        rebuilt.add(new InsnNode(IXOR));
+        rebuilt.add(new VarInsnNode(ISTORE, tmpStVar));
+        rebuilt.add(new VarInsnNode(ILOAD, tmpStVar));
         rebuilt.add(new VarInsnNode(ILOAD, rkVar));
         rebuilt.add(new InsnNode(IXOR));
         rebuilt.add(ASMUtils.pushInt(oddMul));
         rebuilt.add(new InsnNode(IMUL));
-        rebuilt.add(new VarInsnNode(ILOAD, stVar));
+        rebuilt.add(new VarInsnNode(ILOAD, tmpStVar));
         rebuilt.add(ASMUtils.pushInt(16));
         rebuilt.add(new InsnNode(IUSHR));
         rebuilt.add(new VarInsnNode(ILOAD, rkVar));
@@ -617,6 +642,60 @@ public class ControlFlowFlatteningTransformer extends Transformer {
         return ((st ^ rk) * oddMul) ^ ((st >>> 16) + rk);
     }
 
+    private static void emitPathAccPrologue(InsnList out, JMethod method, int paccVar, Random rng) {
+        out.add(ASMUtils.pushInt(rng.nextInt() | 1));
+        int slot = method.isStatic() ? 0 : 1;
+        for (Type arg : method.args()) {
+            int sort = arg.getSort();
+            if (sort == Type.INT || sort == Type.SHORT || sort == Type.CHAR || sort == Type.BYTE || sort == Type.BOOLEAN) {
+                out.add(new VarInsnNode(ILOAD, slot));
+                out.add(new InsnNode(IXOR));
+                out.add(ASMUtils.pushInt(rng.nextInt() | 1));
+                out.add(new InsnNode(IMUL));
+                out.add(ASMUtils.pushInt(rng.nextInt() | 1));
+                out.add(new InsnNode(IADD));
+            } else if (sort == Type.LONG) {
+                out.add(new VarInsnNode(LLOAD, slot));
+                out.add(new InsnNode(DUP2));
+                out.add(ASMUtils.pushInt(32));
+                out.add(new InsnNode(LUSHR));
+                out.add(new InsnNode(LXOR));
+                out.add(new InsnNode(L2I));
+                out.add(new InsnNode(IXOR));
+                out.add(ASMUtils.pushInt(rng.nextInt() | 1));
+                out.add(new InsnNode(IMUL));
+            }
+            slot += arg.getSize();
+        }
+        out.add(new VarInsnNode(ISTORE, paccVar));
+        for (int r = 0; r < 2; r++) {
+            emitStepPathAcc(out, paccVar, rng);
+        }
+    }
+
+    private static void emitStepPathAcc(InsnList out, int paccVar, Random rng) {
+        int pSalt = rng.nextInt() | 1;
+        int pMul = rng.nextInt() | 1;
+        int pRot = 5 + rng.nextInt(23);
+        out.add(new VarInsnNode(ILOAD, paccVar));
+        out.add(ASMUtils.pushInt(pSalt));
+        out.add(new InsnNode(IADD));
+        out.add(ASMUtils.pushInt(pMul));
+        out.add(new InsnNode(IMUL));
+        out.add(new InsnNode(DUP));
+        out.add(ASMUtils.pushInt(pRot));
+        out.add(new InsnNode(ISHL));
+        out.add(new InsnNode(SWAP));
+        out.add(ASMUtils.pushInt(32 - pRot));
+        out.add(new InsnNode(IUSHR));
+        out.add(new InsnNode(IOR));
+        out.add(new InsnNode(DUP));
+        out.add(ASMUtils.pushInt(13));
+        out.add(new InsnNode(IUSHR));
+        out.add(new InsnNode(IXOR));
+        out.add(new VarInsnNode(ISTORE, paccVar));
+    }
+
     private static void emitExternalEntry(
             InsnList out,
             Context context,
@@ -626,6 +705,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
             int targetRk,
             int stVar,
             int rkVar,
+            int paccVar,
             LabelNode dispatcher,
             boolean useMethodSalt,
             Random rng
@@ -645,6 +725,8 @@ public class ControlFlowFlatteningTransformer extends Transformer {
         out.add(new VarInsnNode(ISTORE, rkVar));
         out.add(ASMUtils.pushInt(targetRk ^ targetSt));
         out.add(new InsnNode(IXOR));
+        out.add(new VarInsnNode(ILOAD, paccVar));
+        out.add(new InsnNode(IXOR));
         out.add(new VarInsnNode(ISTORE, stVar));
         out.add(new JumpInsnNode(GOTO, dispatcher));
     }
@@ -656,6 +738,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
             int targetRk,
             int stVar,
             int rkVar,
+            int paccVar,
             LabelNode dispatcher,
             Random rng
     ) {
@@ -664,6 +747,8 @@ public class ControlFlowFlatteningTransformer extends Transformer {
         int mix = rng.nextInt();
         int x = curRk ^ blockSalt;
         int rkPrime = ((x << rot) | (x >>> (32 - rot))) + mix;
+
+        emitStepPathAcc(out, paccVar, rng);
 
         out.add(new VarInsnNode(ILOAD, rkVar));
         out.add(ASMUtils.pushInt(blockSalt));
@@ -683,6 +768,8 @@ public class ControlFlowFlatteningTransformer extends Transformer {
         out.add(new VarInsnNode(ISTORE, rkVar));
         out.add(ASMUtils.pushInt(targetRk ^ targetSt));
         out.add(new InsnNode(IXOR));
+        out.add(new VarInsnNode(ILOAD, paccVar));
+        out.add(new InsnNode(IXOR));
         out.add(new VarInsnNode(ISTORE, stVar));
         out.add(new JumpInsnNode(GOTO, dispatcher));
     }
@@ -697,6 +784,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
             Map<Block, Integer> blockRk,
             int stVar,
             int rkVar,
+            int paccVar,
             LabelNode dispatcher,
             Random rng
     ) {
@@ -706,7 +794,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
         return remapped.computeIfAbsent(origTarget, k -> {
             var tramp = new LabelNode();
             trampolines.add(tramp);
-            emitRollingTransition(trampolines, curRk, blockSt.get(target), blockRk.get(target), stVar, rkVar, dispatcher, rng);
+            emitRollingTransition(trampolines, curRk, blockSt.get(target), blockRk.get(target), stVar, rkVar, paccVar, dispatcher, rng);
             return tramp;
         });
     }
