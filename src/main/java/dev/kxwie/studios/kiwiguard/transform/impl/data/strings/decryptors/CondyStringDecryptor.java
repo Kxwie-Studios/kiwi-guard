@@ -21,6 +21,7 @@ import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -34,15 +35,22 @@ public class CondyStringDecryptor implements IStringDecryptor {
 
     private String name;
     private final Random rng;
+    private final boolean ephemeral;
     private final int idxXor, traceXor;
     private final IntPolymorphStack stack;
+    private final Map<String, ConstantDynamic> perClassDedupe = new HashMap<>();
 
     public CondyStringDecryptor() {
-        this(random);
+        this(random, true);
     }
 
     public CondyStringDecryptor(Random rng) {
+        this(rng, true);
+    }
+
+    public CondyStringDecryptor(Random rng, boolean ephemeral) {
         this.rng = rng;
+        this.ephemeral = ephemeral;
         this.idxXor = rng.nextInt();
         this.traceXor = rng.nextInt(Short.MAX_VALUE);
         this.stack = new IntPolymorphStack();
@@ -74,9 +82,12 @@ public class CondyStringDecryptor implements IStringDecryptor {
         var hashVar = method.allocVar(Type.INT_TYPE);
         var iVar = method.allocVar(Type.INT_TYPE);
         var valueVar = method.allocVar(Type.INT_TYPE);
+        var resVar = method.allocVar();
 
         var loop = new LabelNode();
         var afterLoop = new LabelNode();
+        var zeroLoop = new LabelNode();
+        var afterZero = new LabelNode();
 
         var body = new InsnBuilder(method.insns())
                 .label(new LabelNode())
@@ -142,8 +153,30 @@ public class CondyStringDecryptor implements IStringDecryptor {
                 .type(NEW, "java/lang/String")
                 .dup()
                 ._var(ALOAD, charArrVar)
-                .method(INVOKESPECIAL, "java/lang/String", "<init>", "([C)V")
-                .method(INVOKEVIRTUAL, "java/lang/String", "intern", "()Ljava/lang/String;")
+                .method(INVOKESPECIAL, "java/lang/String", "<init>", "([C)V");
+
+        if (!ephemeral) {
+            body.method(INVOKEVIRTUAL, "java/lang/String", "intern", "()Ljava/lang/String;");
+        }
+
+        body._var(ASTORE, resVar)
+                ._int(0)
+                ._var(ISTORE, iVar)
+                ._var(ALOAD, charArrVar)
+                .arraylength()
+                .jump(IFLE, afterZero)
+                .label(zeroLoop)
+                ._var(ALOAD, charArrVar)
+                ._var(ILOAD, iVar)
+                ._int(0)
+                .castore()
+                .iinc(iVar, 1)
+                ._var(ILOAD, iVar)
+                ._var(ALOAD, charArrVar)
+                .arraylength()
+                .jump(IF_ICMPLT, zeroLoop)
+                .label(afterZero)
+                ._var(ALOAD, resVar)
                 ._areturn();
 
         method.properties().add(Property.STRING_DECRYPTOR);
@@ -151,6 +184,13 @@ public class CondyStringDecryptor implements IStringDecryptor {
 
     @Override
     public InsnList addAndCall(Context context, JMethod method, AbstractInsnNode callSite, Map<AbstractInsnNode, SimpleFrame> frames, List<String> strings, String str) {
+        var existing = perClassDedupe.get(str);
+        if (existing != null) {
+            var list = new InsnList();
+            list.add(context.properties().add(new LdcInsnNode(existing), Property.IGNORE_STRING));
+            return list;
+        }
+
         var owner = method.owner();
         var callerClass = owner.name().replace('/', '.');
         var callSiteName = randomName(rng);
@@ -172,6 +212,7 @@ public class CondyStringDecryptor implements IStringDecryptor {
 
         var bsm = new Handle(H_INVOKESTATIC, owner.name(), name, BSM_DESC, owner.isInterface());
         var condy = new ConstantDynamic(callSiteName, "Ljava/lang/String;", bsm, idx ^ idxXor, keyArg);
+        perClassDedupe.put(str, condy);
 
         var list = new InsnList();
         list.add(context.properties().add(new LdcInsnNode(condy), Property.IGNORE_STRING));

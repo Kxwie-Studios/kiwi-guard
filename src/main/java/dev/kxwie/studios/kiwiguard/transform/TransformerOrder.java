@@ -3,6 +3,7 @@ package dev.kxwie.studios.kiwiguard.transform;
 import dev.kxwie.studios.kiwiguard.transform.impl.data.ArithmeticObfuscationTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.data.ConstantsFixTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.data.NumberObfuscationTransformer;
+import dev.kxwie.studios.kiwiguard.transform.impl.data.StaticArrayShieldTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.data.ints.IntegerEncryptTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.data.strings.StringEncryptTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.dynamic.ReferenceObfuscationTransformer;
@@ -15,6 +16,7 @@ import dev.kxwie.studios.kiwiguard.transform.impl.optimize.DeadCodeCleanTransfor
 import dev.kxwie.studios.kiwiguard.transform.impl.optimize.TrimTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.rename.ClassRenameTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.rename.FieldRenameTransformer;
+import dev.kxwie.studios.kiwiguard.transform.impl.rename.MethodMergeTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.rename.MethodParameterObfuscationTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.rename.MethodRenameTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.salt.ClassSaltTransformer;
@@ -22,11 +24,11 @@ import dev.kxwie.studios.kiwiguard.transform.impl.salt.MethodSaltTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.strip.LineNumberTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.strip.LocalVariableNameTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.strip.MetadataStripTransformer;
+import dev.kxwie.studios.kiwiguard.transform.impl.vm.BytecodeVirtualizerTransformer;
 
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.Supplier;
-
 
 public final class TransformerOrder {
 
@@ -39,15 +41,21 @@ public final class TransformerOrder {
 
             LocalVariableNameTransformer::new,
             LineNumberTransformer::new,
+            MethodMergeTransformer::new,
             MethodSaltTransformer::new,
             ClassSaltTransformer::new,
 
             MethodParameterObfuscationTransformer::new,
 
             ConstantsFixTransformer::new,
+            StaticArrayShieldTransformer::new,
             IntegerEncryptTransformer::new,
             NumberObfuscationTransformer::new,
             StringEncryptTransformer::new,
+            ReferenceObfuscationTransformer::new,
+
+            BytecodeVirtualizerTransformer::new,
+
             BogusJumpTransformer::new,
             ArithmeticObfuscationTransformer::new,
 
@@ -56,7 +64,6 @@ public final class TransformerOrder {
             ControlFlowShufflingTransformer::new,
             ExceptionFlowTransformer::new,
             DeadCodeCleanTransformer::new,
-            ReferenceObfuscationTransformer::new,
             MetadataStripTransformer::new
     );
 

@@ -1,26 +1,31 @@
 package dev.kxwie.studios.kiwiguard.transform.impl.data;
 
+import dev.kxwie.studios.kiwiguard.analysis.interpreter.SimpleFrame;
+import dev.kxwie.studios.kiwiguard.analysis.interpreter.SimpleValue;
 import dev.kxwie.studios.kiwiguard.context.Context;
 import dev.kxwie.studios.kiwiguard.exclude.Exclusions;
 import dev.kxwie.studios.kiwiguard.property.Property;
 import dev.kxwie.studios.kiwiguard.transform.Setting;
 import dev.kxwie.studios.kiwiguard.transform.Transformer;
+import dev.kxwie.studios.kiwiguard.tree.impl.JMethod;
 import dev.kxwie.studios.kiwiguard.utils.ASMUtils;
-import java.util.Random;
+import dev.kxwie.studios.kiwiguard.utils.MathPermutations;
 import org.objectweb.asm.Type;
-import org.objectweb.asm.tree.IincInsnNode;
-import org.objectweb.asm.tree.InsnList;
-import org.objectweb.asm.tree.InsnNode;
-import org.objectweb.asm.tree.LdcInsnNode;
-import org.objectweb.asm.tree.VarInsnNode;
+import org.objectweb.asm.tree.*;
+
+import java.util.ArrayList;
+import java.util.Random;
 
 public class ArithmeticObfuscationTransformer extends Transformer {
-    private static final int MAX_METHOD_INSNS = 3200;
+    private static final int MAX_METHOD_INSNS = 6500;
 
     private final Setting<Integer> density = setting("density", 2);
     private final Setting<Boolean> longs = setting("longs", true);
     private final Setting<Boolean> nested = setting("nested", true);
     private final Setting<Boolean> iinc = setting("iinc", true);
+    private final Setting<Boolean> quadratic = setting("quadratic", true);
+    private final Setting<Boolean> threeVar = setting("threeVar", true);
+    private final Setting<Boolean> extendedOps = setting("extendedOps", true);
 
     public ArithmeticObfuscationTransformer() {
         super("Arithmetic MBA Obfuscation", "obfuscateArithmetic");
@@ -31,29 +36,38 @@ public class ArithmeticObfuscationTransformer extends Transformer {
         var rng = rng(context);
         int stride = Math.max(1, density.value());
 
-        for (var clazz : context.classes()) {
-            if (clazz.isModule())
+        for (var clazz : context.transformTargets()) {
+            if (clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION))
                 continue;
             if (Exclusions.ARITHMETIC_OBFUSCATE.excluded(clazz))
                 continue;
 
             for (var method : clazz.methods()) {
-                if (cantEditMethod(clazz, method))
+                if (cantObfuscateBody(clazz, method, true, true))
                     continue;
                 if (Exclusions.ARITHMETIC_OBFUSCATE.excluded(method))
                     continue;
-                if (method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR))
+                if (method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR, Property.IGNORE_MBA))
                     continue;
                 if (method.insns().size() == 0 || method.insns().size() > MAX_METHOD_INSNS)
                     continue;
 
-                int intA = -1, intB = -1;
-                int longA = -1, longB = -1;
+                var frames = method.frames(context);
+                if (frames == null)
+                    continue;
+
+                int origMaxLocals = method.maxLocals();
+                int intA = -1, intB = -1, intTmp = -1;
+                int longA = -1, longB = -1, longD = -1, longU = -1;
                 int seen = 0;
                 int replaced = 0;
 
                 for (var insn : method.insns().toArray()) {
-                    if (context.properties().get(insn).has(Property.IGNORE_INTEGER))
+                    if (context.properties().get(insn).has(Property.IGNORE_INTEGER, Property.IGNORE_MBA))
+                        continue;
+
+                    var frame = frames.get(insn);
+                    if (frame == null || !frame.isInitThis())
                         continue;
 
                     if (insn instanceof IincInsnNode inc && iinc.value()) {
@@ -65,11 +79,13 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                         if (intA == -1) {
                             intA = method.allocVar(Type.INT_TYPE);
                             intB = method.allocVar(Type.INT_TYPE);
+                            intTmp = method.allocVar(Type.INT_TYPE);
                         }
+                        int zSlot = findLiveIntLocal(method, frame, origMaxLocals, rng);
                         var mba = new InsnList();
                         mba.add(new VarInsnNode(ILOAD, inc.var));
                         mba.add(ASMUtils.pushInt(inc.incr));
-                        mba.add(buildIntMba(IADD, intA, intB, rng, nested.value()));
+                        mba.add(buildIntMba(IADD, intA, intB, intTmp, zSlot, rng, nested.value(), quadratic.value(), threeVar.value()));
                         mba.add(new VarInsnNode(ISTORE, inc.var));
                         method.insns().insertBefore(insn, mba);
                         method.insns().remove(insn);
@@ -77,10 +93,30 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                         continue;
                     }
 
+                    if (extendedOps.value() && insn instanceof JumpInsnNode jmp
+                            && (jmp.getOpcode() == IF_ICMPEQ || jmp.getOpcode() == IF_ICMPNE)) {
+                        seen++;
+                        if (stride > 1 && (seen % stride != 0) && rng.nextInt(stride) != 0)
+                            continue;
+                        if (method.insns().size() > MAX_METHOD_INSNS)
+                            break;
+                        if (intA == -1) {
+                            intA = method.allocVar(Type.INT_TYPE);
+                            intB = method.allocVar(Type.INT_TYPE);
+                            intTmp = method.allocVar(Type.INT_TYPE);
+                        }
+                        var cmp = buildIfIcmpEqNe(jmp, intA, intB, intTmp, rng, quadratic.value());
+                        method.insns().insertBefore(insn, cmp);
+                        method.insns().remove(insn);
+                        replaced++;
+                        continue;
+                    }
+
                     int op = insn.getOpcode();
-                    boolean isIntOp = op == IADD || op == ISUB || op == IXOR || op == IAND || op == IOR;
+                    boolean isIntBinOp = op == IADD || op == ISUB || op == IXOR || op == IAND || op == IOR;
+                    boolean isExtIntOp = extendedOps.value() && (op == IMUL || op == ISHL || op == ISHR || op == IUSHR || op == INEG);
                     boolean isLongOp = longs.value() && (op == LADD || op == LSUB || op == LXOR || op == LAND || op == LOR);
-                    if (!isIntOp && !isLongOp)
+                    if (!isIntBinOp && !isExtIntOp && !isLongOp)
                         continue;
 
                     seen++;
@@ -91,18 +127,30 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                         break;
 
                     InsnList mba;
-                    if (isIntOp) {
+                    if (isIntBinOp) {
                         if (intA == -1) {
                             intA = method.allocVar(Type.INT_TYPE);
                             intB = method.allocVar(Type.INT_TYPE);
+                            intTmp = method.allocVar(Type.INT_TYPE);
                         }
-                        mba = buildIntMba(op, intA, intB, rng, nested.value());
+                        int zSlot = findLiveIntLocal(method, frame, origMaxLocals, rng);
+                        mba = buildIntMba(op, intA, intB, intTmp, zSlot, rng, nested.value(), quadratic.value(), threeVar.value());
+                    } else if (isExtIntOp) {
+                        if (intA == -1) {
+                            intA = method.allocVar(Type.INT_TYPE);
+                            intB = method.allocVar(Type.INT_TYPE);
+                            intTmp = method.allocVar(Type.INT_TYPE);
+                        }
+                        int zSlot = findLiveIntLocal(method, frame, origMaxLocals, rng);
+                        mba = buildExtendedIntMba(op, intA, intB, intTmp, zSlot, rng, quadratic.value());
                     } else {
                         if (longA == -1) {
                             longA = method.allocVar(Type.LONG_TYPE);
                             longB = method.allocVar(Type.LONG_TYPE);
+                            longD = method.allocVar(Type.LONG_TYPE);
+                            longU = method.allocVar(Type.LONG_TYPE);
                         }
-                        mba = buildLongMba(op, longA, longB, rng);
+                        mba = buildLongMba(op, longA, longB, longD, longU, rng, quadratic.value());
                     }
 
                     method.insns().insertBefore(insn, mba);
@@ -117,28 +165,36 @@ public class ArithmeticObfuscationTransformer extends Transformer {
         }
     }
 
-    private static int modInverse32(int odd) {
-        int inv = 1;
-        for (int i = 0; i < 5; i++) {
-            inv *= 2 - odd * inv;
+    private static int findLiveIntLocal(JMethod method, SimpleFrame frame, int origMaxLocals, Random rng) {
+        if (method.canSalt(frame)) {
+            return method.salt().local();
         }
-        return inv;
+        var candidates = new ArrayList<Integer>();
+        int limit = Math.min(origMaxLocals, frame.getLocals());
+        for (int i = 0; i < limit; i++) {
+            if (SimpleValue.INT_VALUE.equals(frame.getLocal(i))) {
+                candidates.add(i);
+            }
+        }
+        return candidates.isEmpty() ? -1 : candidates.get(rng.nextInt(candidates.size()));
     }
 
-    private static void emitOpaqueZero(InsnList list, int varSlot) {
-        list.add(new VarInsnNode(ILOAD, varSlot));
-        list.add(new InsnNode(DUP));
-        list.add(new InsnNode(ICONST_1));
-        list.add(new InsnNode(IADD));
-        list.add(new InsnNode(IMUL));
-        list.add(new InsnNode(ICONST_1));
-        list.add(new InsnNode(IAND));
+    private static void emitQuadWrap32(InsnList list, int tmpSlot, Random rng) {
+        var poly = MathPermutations.QuadPoly32.random(rng);
+        poly.emitEval(list, tmpSlot);
+        poly.emitInverseStackOnly(list);
+    }
+
+    private static void emitQuadWrap64(InsnList list, int tmpSlot, int dSlot, int uSlot, Random rng) {
+        var poly = MathPermutations.QuadPoly64.random(rng);
+        poly.emitEval(list, tmpSlot);
+        poly.emitInverse(list, dSlot, uSlot);
     }
 
     private static void emitAffineWrap(InsnList list, Random rng) {
         int m = rng.nextInt() | 1;
         if (m == 1 || m == -1) m = 0x5BD1E995;
-        int mInv = modInverse32(m);
+        int mInv = MathPermutations.modInverse32(m);
         int c = rng.nextInt();
         list.add(ASMUtils.pushInt(m));
         list.add(new InsnNode(IMUL));
@@ -150,12 +206,256 @@ public class ArithmeticObfuscationTransformer extends Transformer {
         list.add(new InsnNode(ISUB));
     }
 
-    private static InsnList buildIntMba(int op, int a, int b, Random rng, boolean allowNested) {
+    private static InsnList buildIfIcmpEqNe(JumpInsnNode jmp, int a, int b, int tmp, Random rng, boolean useQuad) {
         var list = new InsnList();
         list.add(new VarInsnNode(ISTORE, b));
         list.add(new VarInsnNode(ISTORE, a));
-        int variant = rng.nextInt(allowNested ? 4 : 3);
+        int oddMul = rng.nextInt() | 1;
+        if (oddMul == 1 || oddMul == -1) oddMul = 0x45D9F3B;
 
+        if (useQuad && rng.nextBoolean()) {
+            var poly = MathPermutations.QuadPoly32.random(rng);
+            list.add(new VarInsnNode(ILOAD, a));
+            poly.emitEval(list, tmp);
+            list.add(new VarInsnNode(ILOAD, b));
+            poly.emitEval(list, tmp);
+            list.add(new InsnNode(ISUB));
+            list.add(ASMUtils.pushInt(oddMul));
+            list.add(new InsnNode(IMUL));
+        } else {
+            list.add(new VarInsnNode(ILOAD, a));
+            list.add(new VarInsnNode(ILOAD, b));
+            list.add(new InsnNode(ISUB));
+            list.add(ASMUtils.pushInt(oddMul));
+            list.add(new InsnNode(IMUL));
+        }
+
+        list.add(new JumpInsnNode(jmp.getOpcode() == IF_ICMPEQ ? IFEQ : IFNE, jmp.label));
+        return list;
+    }
+
+    private static InsnList buildExtendedIntMba(int op, int a, int b, int tmp, int z, Random rng, boolean useQuad) {
+        var list = new InsnList();
+        switch (op) {
+            case INEG -> {
+                list.add(new VarInsnNode(ISTORE, a));
+                if (z >= 0 && rng.nextBoolean()) {
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(ISHL));
+                    list.add(new InsnNode(ISUB));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(ISUB));
+                } else {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(IADD));
+                }
+                if (useQuad && rng.nextBoolean()) {
+                    emitQuadWrap32(list, tmp, rng);
+                }
+            }
+            case IMUL -> {
+                list.add(new VarInsnNode(ISTORE, b));
+                list.add(new VarInsnNode(ISTORE, a));
+                if (z >= 0 && rng.nextBoolean()) {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IADD));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IMUL));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IMUL));
+                    list.add(new InsnNode(ISUB));
+                } else {
+                    int c1 = rng.nextInt();
+                    int c2 = rng.nextInt();
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(ASMUtils.pushInt(c1));
+                    list.add(new InsnNode(IADD));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(ASMUtils.pushInt(c2));
+                    list.add(new InsnNode(IADD));
+                    list.add(new InsnNode(IMUL));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(ASMUtils.pushInt(c2));
+                    list.add(new InsnNode(IMUL));
+                    list.add(new InsnNode(ISUB));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(ASMUtils.pushInt(c1));
+                    list.add(new InsnNode(IMUL));
+                    list.add(new InsnNode(ISUB));
+                    list.add(ASMUtils.pushInt(c1 * c2));
+                    list.add(new InsnNode(ISUB));
+                }
+                if (useQuad && rng.nextInt(3) == 0) {
+                    emitQuadWrap32(list, tmp, rng);
+                }
+            }
+            case ISHL, ISHR, IUSHR -> {
+                list.add(new VarInsnNode(ISTORE, b));
+                list.add(new VarInsnNode(ISTORE, a));
+                int highNoise = (rng.nextInt() & ~31);
+                list.add(new VarInsnNode(ILOAD, a));
+                list.add(new VarInsnNode(ILOAD, b));
+                list.add(ASMUtils.pushInt(31));
+                list.add(new InsnNode(IAND));
+                if (z >= 0) {
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(ASMUtils.pushInt(~31));
+                    list.add(new InsnNode(IAND));
+                    list.add(ASMUtils.pushInt(highNoise));
+                    list.add(new InsnNode(IXOR));
+                } else {
+                    list.add(ASMUtils.pushInt(highNoise));
+                }
+                list.add(new InsnNode(IOR));
+                list.add(new InsnNode(op));
+                if (useQuad && rng.nextInt(3) == 0) {
+                    emitQuadWrap32(list, tmp, rng);
+                }
+            }
+            default -> {}
+        }
+        return list;
+    }
+
+    private static InsnList buildIntMba(
+            int op, int a, int b, int tmp, int z,
+            Random rng, boolean allowNested, boolean useQuad, boolean useThreeVar
+    ) {
+        var list = new InsnList();
+        list.add(new VarInsnNode(ISTORE, b));
+        list.add(new VarInsnNode(ISTORE, a));
+
+        if (useThreeVar && z >= 0 && rng.nextBoolean()) {
+            switch (op) {
+                case IADD -> {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(ISHL));
+                    list.add(new InsnNode(IADD));
+
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(IOR));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(IADD));
+                    list.add(new InsnNode(IADD));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(IADD));
+                }
+                case ISUB -> {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(ISHL));
+                    list.add(new InsnNode(IADD));
+
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(ISHL));
+                    list.add(new InsnNode(IADD));
+                    list.add(new InsnNode(ISUB));
+                }
+                case IXOR -> {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(IOR));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(ISUB));
+                }
+                case IAND -> {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IADD));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IOR));
+                    list.add(new InsnNode(ISUB));
+                    list.add(new VarInsnNode(ISTORE, tmp));
+                    list.add(new VarInsnNode(ILOAD, tmp));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, tmp));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(ISHL));
+                    list.add(new InsnNode(IADD));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(ISUB));
+                }
+                case IOR -> {
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(IADD));
+                    list.add(new VarInsnNode(ISTORE, tmp));
+                    list.add(new VarInsnNode(ILOAD, tmp));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IOR));
+                    list.add(new InsnNode(ICONST_1));
+                    list.add(new InsnNode(ISHL));
+                    list.add(new VarInsnNode(ILOAD, tmp));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(ISUB));
+                    list.add(new VarInsnNode(ILOAD, z));
+                    list.add(new InsnNode(ISUB));
+                }
+                default -> {}
+            }
+            if (useQuad && rng.nextInt(3) == 0) {
+                emitQuadWrap32(list, tmp, rng);
+            }
+            return list;
+        }
+
+        int variant = rng.nextInt(3);
         switch (op) {
             case IADD -> {
                 if (variant == 0) {
@@ -178,7 +478,7 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                     list.add(new VarInsnNode(ILOAD, b));
                     list.add(new InsnNode(IXOR));
                     list.add(new InsnNode(ISUB));
-                } else if (variant == 2) {
+                } else {
                     list.add(new VarInsnNode(ILOAD, a));
                     list.add(new VarInsnNode(ILOAD, b));
                     list.add(new InsnNode(IOR));
@@ -186,22 +486,6 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                     list.add(new VarInsnNode(ILOAD, b));
                     list.add(new InsnNode(IAND));
                     list.add(new InsnNode(IADD));
-                } else {
-                    list.add(new VarInsnNode(ILOAD, a));
-                    list.add(new VarInsnNode(ILOAD, b));
-                    list.add(new InsnNode(IOR));
-                    list.add(new VarInsnNode(ILOAD, a));
-                    list.add(new InsnNode(ICONST_M1));
-                    list.add(new InsnNode(IXOR));
-                    list.add(new VarInsnNode(ILOAD, b));
-                    list.add(new InsnNode(ICONST_M1));
-                    list.add(new InsnNode(IXOR));
-                    list.add(new InsnNode(IOR));
-                    list.add(new InsnNode(ICONST_M1));
-                    list.add(new InsnNode(IXOR));
-                    list.add(new InsnNode(IADD));
-                    emitOpaqueZero(list, a);
-                    list.add(new InsnNode(IXOR));
                 }
             }
             case ISUB -> {
@@ -229,36 +513,18 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                     list.add(new InsnNode(ICONST_1));
                     list.add(new InsnNode(ISHL));
                     list.add(new InsnNode(ISUB));
-                } else if (variant == 2) {
-                    list.add(new VarInsnNode(ILOAD, a));
-                    list.add(new VarInsnNode(ILOAD, b));
-                    list.add(new InsnNode(ICONST_M1));
-                    list.add(new InsnNode(IXOR));
-                    list.add(new InsnNode(IAND));
-                    list.add(new InsnNode(ICONST_1));
-                    list.add(new InsnNode(ISHL));
-                    list.add(new VarInsnNode(ILOAD, a));
-                    list.add(new VarInsnNode(ILOAD, b));
-                    list.add(new InsnNode(IXOR));
-                    list.add(new InsnNode(ISUB));
                 } else {
                     list.add(new VarInsnNode(ILOAD, a));
                     list.add(new VarInsnNode(ILOAD, b));
-                    list.add(new InsnNode(IOR));
-                    list.add(new VarInsnNode(ILOAD, a));
-                    list.add(new VarInsnNode(ILOAD, b));
-                    list.add(new InsnNode(IAND));
-                    list.add(new InsnNode(ISUB));
-                    list.add(new VarInsnNode(ILOAD, a));
                     list.add(new InsnNode(ICONST_M1));
                     list.add(new InsnNode(IXOR));
-                    list.add(new VarInsnNode(ILOAD, b));
                     list.add(new InsnNode(IAND));
                     list.add(new InsnNode(ICONST_1));
                     list.add(new InsnNode(ISHL));
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(IXOR));
                     list.add(new InsnNode(ISUB));
-                    emitOpaqueZero(list, b);
-                    list.add(new InsnNode(IADD));
                 }
             }
             case IXOR -> {
@@ -280,27 +546,18 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                     list.add(new InsnNode(ICONST_1));
                     list.add(new InsnNode(ISHL));
                     list.add(new InsnNode(ISUB));
-                } else if (variant == 2) {
-                    list.add(new VarInsnNode(ILOAD, a));
-                    list.add(new InsnNode(ICONST_M1));
-                    list.add(new InsnNode(IXOR));
-                    list.add(new VarInsnNode(ILOAD, b));
-                    list.add(new InsnNode(IAND));
-                    list.add(new VarInsnNode(ILOAD, a));
-                    list.add(new VarInsnNode(ILOAD, b));
-                    list.add(new InsnNode(ICONST_M1));
-                    list.add(new InsnNode(IXOR));
-                    list.add(new InsnNode(IAND));
-                    list.add(new InsnNode(IOR));
                 } else {
                     list.add(new VarInsnNode(ILOAD, a));
-                    list.add(new VarInsnNode(ILOAD, b));
-                    list.add(new InsnNode(IOR));
-                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
                     list.add(new VarInsnNode(ILOAD, b));
                     list.add(new InsnNode(IAND));
-                    list.add(new InsnNode(ISUB));
-                    emitAffineWrap(list, rng);
+                    list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
+                    list.add(new InsnNode(IAND));
+                    list.add(new InsnNode(IOR));
                 }
             }
             case IOR -> {
@@ -320,25 +577,16 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                     list.add(new VarInsnNode(ILOAD, b));
                     list.add(new InsnNode(IAND));
                     list.add(new InsnNode(ISUB));
-                } else if (variant == 2) {
-                    list.add(new VarInsnNode(ILOAD, a));
-                    list.add(new InsnNode(ICONST_M1));
-                    list.add(new InsnNode(IXOR));
-                    list.add(new VarInsnNode(ILOAD, b));
-                    list.add(new InsnNode(ICONST_M1));
-                    list.add(new InsnNode(IXOR));
-                    list.add(new InsnNode(IAND));
-                    list.add(new InsnNode(ICONST_M1));
-                    list.add(new InsnNode(IXOR));
                 } else {
                     list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
                     list.add(new VarInsnNode(ILOAD, b));
-                    list.add(new InsnNode(IADD));
-                    list.add(new VarInsnNode(ILOAD, a));
-                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
                     list.add(new InsnNode(IAND));
-                    list.add(new InsnNode(ISUB));
-                    emitAffineWrap(list, rng);
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
                 }
             }
             case IAND -> {
@@ -358,37 +606,32 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                     list.add(new VarInsnNode(ILOAD, b));
                     list.add(new InsnNode(IOR));
                     list.add(new InsnNode(ISUB));
-                } else if (variant == 2) {
-                    list.add(new VarInsnNode(ILOAD, a));
-                    list.add(new InsnNode(ICONST_M1));
-                    list.add(new InsnNode(IXOR));
-                    list.add(new VarInsnNode(ILOAD, b));
-                    list.add(new InsnNode(ICONST_M1));
-                    list.add(new InsnNode(IXOR));
-                    list.add(new InsnNode(IOR));
-                    list.add(new InsnNode(ICONST_M1));
-                    list.add(new InsnNode(IXOR));
                 } else {
                     list.add(new VarInsnNode(ILOAD, a));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
                     list.add(new VarInsnNode(ILOAD, b));
-                    list.add(new InsnNode(IADD));
-                    list.add(new VarInsnNode(ILOAD, a));
-                    list.add(new VarInsnNode(ILOAD, b));
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
                     list.add(new InsnNode(IOR));
-                    list.add(new InsnNode(ISUB));
-                    emitAffineWrap(list, rng);
+                    list.add(new InsnNode(ICONST_M1));
+                    list.add(new InsnNode(IXOR));
                 }
             }
             default -> {}
         }
 
-        if (allowNested && variant < 3 && rng.nextInt(3) == 0) {
-            emitAffineWrap(list, rng);
+        if (allowNested) {
+            if (useQuad && rng.nextBoolean()) {
+                emitQuadWrap32(list, tmp, rng);
+            } else if (rng.nextInt(3) == 0) {
+                emitAffineWrap(list, rng);
+            }
         }
         return list;
     }
 
-    private static InsnList buildLongMba(int op, int a, int b, Random rng) {
+    private static InsnList buildLongMba(int op, int a, int b, int d, int u, Random rng, boolean useQuad) {
         var list = new InsnList();
         list.add(new VarInsnNode(LSTORE, b));
         list.add(new VarInsnNode(LSTORE, a));
@@ -557,6 +800,10 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                 }
             }
             default -> {}
+        }
+
+        if (useQuad && rng.nextInt(3) == 0) {
+            emitQuadWrap64(list, a, d, u, rng);
         }
         return list;
     }

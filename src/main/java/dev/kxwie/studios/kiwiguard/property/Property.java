@@ -3,6 +3,10 @@ package dev.kxwie.studios.kiwiguard.property;
 public enum Property {
     IGNORE_INTEGER,
     IGNORE_STRING,
+    IGNORE_FLOW,
+    IGNORE_MBA,
+    IGNORE_VIRTUALIZE,
+    IGNORE_ARRAY_SHIELD,
 
     INTEGER_DECRYPTOR,
     STRING_DECRYPTOR,
@@ -11,6 +15,10 @@ public enum Property {
     UNPROTECTED_SALT,
     IGNORE_REF_OBFUSCATION,
 
-    SALT_ARTIFACT
+    SALT_ARTIFACT,
+    SYNTHETIC_HELPER,
+    VM_RUNTIME,
+    ARRAY_ORACLE,
+    TRAP_EXCEPTION
     ;
 }

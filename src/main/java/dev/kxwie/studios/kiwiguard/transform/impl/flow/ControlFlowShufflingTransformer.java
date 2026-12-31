@@ -20,15 +20,18 @@ public class ControlFlowShufflingTransformer extends Transformer {
     @Override
     public void transform(Context context) {
         var rng = rng(context);
-        for(var clazz : context.classes()) {
+        for(var clazz : context.transformTargets()) {
+            if(clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION))
+                continue;
+
             if(Exclusions.FLOW_SHUFFLE.excluded(clazz))
                 continue;
 
             for(var method : clazz.methods()) {
-                if(cantEditMethod(clazz, method))
+                if(cantObfuscateBody(clazz, method, false, true))
                     continue;
 
-                if(method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR))
+                if(method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR, Property.IGNORE_FLOW))
                     continue;
 
                 if(Exclusions.FLOW_SHUFFLE.excluded(method))

@@ -56,6 +56,7 @@ public class ReferenceObfuscationTransformer extends Transformer {
 
         var gen = new ReferenceObfuscationClassGenerator(chars, indexXor);
         var refClass = gen.create(context);
+        var virtualizer = context.findTransformer(dev.kxwie.studios.kiwiguard.transform.impl.vm.BytecodeVirtualizerTransformer.class);
 
         for(var clazz : context.classes()) {
             if(Exclusions.REFERENCE_OBFUSCATE.excluded(clazz))
@@ -72,6 +73,9 @@ public class ReferenceObfuscationTransformer extends Transformer {
                     continue;
 
                 if(method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR))
+                    continue;
+
+                if (virtualizer != null && virtualizer.willTarget(clazz, method))
                     continue;
 
                 var frames = method.frames(context);
@@ -103,7 +107,10 @@ public class ReferenceObfuscationTransformer extends Transformer {
                                 continue;
 
                             char callSiteChar;
-                            if(call.getOpcode() == INVOKEVIRTUAL || call.getOpcode() == INVOKEINTERFACE) {
+                            boolean isPrivateSameInstance = isPrivateSameClassInstance(context, clazz, call);
+                            if (isPrivateSameInstance) {
+                                callSiteChar = chars[6];
+                            } else if (call.getOpcode() == INVOKEVIRTUAL || call.getOpcode() == INVOKEINTERFACE) {
                                 callSiteChar = chars[0];
                             } else if (call.getOpcode() == INVOKESTATIC) {
                                 callSiteChar = chars[1];
@@ -287,16 +294,29 @@ public class ReferenceObfuscationTransformer extends Transformer {
         return !owner.isLibrary() && !owner.isModule() && !owner.isEnum() && !Exclusions.REFERENCE_OBFUSCATE.excluded(owner);
     }
 
+    private static boolean isPrivateSameClassInstance(Context context, JClass caller, MethodInsnNode call) {
+        if (call.getOpcode() == INVOKESTATIC || call.name.equals("<init>"))
+            return false;
+        if (!caller.name().equals(call.owner) || !context.hasClass(call.owner))
+            return false;
+        var target = caller.findMethod(call.name, call.desc).orElse(null);
+        return target != null && target.isPrivate() && !target.isStatic();
+    }
+
     private static boolean isUnsafeVirtualOrPrivate(Context context, JClass caller, MethodInsnNode call) {
         if (!context.hasClass(call.owner))
+            return true;
+        if (call.name.equals("<init>"))
             return true;
         var owner = context.forName(call.owner);
         var target = owner.findMethodFull(context, call.name, call.desc);
         if (target == null)
             return true;
-        if (target.isPrivate())
-            return true;
         var declaring = target.owner().name();
+        if (target.isPrivate())
+            return !caller.name().equals(declaring);
+        if (call.getOpcode() == INVOKESPECIAL)
+            return true;
         if (target.isProtected() && !caller.name().equals(declaring))
             return true;
         if (!target.isPublic() && !target.isProtected() && !samePackage(caller.name(), declaring))
@@ -335,7 +355,7 @@ public class ReferenceObfuscationTransformer extends Transformer {
             chars.add(SAFE_CALLSITE_ALPHABET.charAt(i));
         }
 
-        var out = new char[6];
+        var out = new char[7];
         Collections.shuffle(chars, rng);
         for(int i = 0; i < out.length; i++) {
             out[i] = chars.get(i);

@@ -15,19 +15,19 @@ import java.util.Map;
 public interface IStringDecryptor extends Opcodes {
     SecureRandom random = new SecureRandom();
 
-    
     void generate(Context context, JClass clazz, String fieldName, String cacheName);
 
-    
     InsnList addAndCall(Context context, JMethod method, AbstractInsnNode callSite, Map<AbstractInsnNode, SimpleFrame> frames, List<String> strings, String str);
 
-    
     void setName(String name);
 
-    
     String getDescriptor();
 
     default boolean needsCacheField() {
+        return true;
+    }
+
+    default boolean needsBackingField() {
         return true;
     }
 }

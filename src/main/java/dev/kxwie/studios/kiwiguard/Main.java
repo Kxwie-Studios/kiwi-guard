@@ -42,7 +42,7 @@ public class Main {
 
     private static final Set<String> STANDARD_PRESET = Set.of(
             "trim", "renameFields", "renameMethods", "renameClasses",
-            "localNames", "lineNumbers", "classSalting", "fixConstants", "integerEncrypt",
+            "localNames", "lineNumbers", "classSalting", "fixConstants", "staticArrayShield", "integerEncrypt",
             "obfuscateNumbers", "encryptStrings", "obfuscateArithmetic",
             "obfuscateSwitches", "controlFlowFlatten", "controlFlowShuffle", "bogusJumps",
             "cleanDeadCode", "stripMetadata"
@@ -50,7 +50,7 @@ public class Main {
 
     private static final Set<String> MOD_PRESET = Set.of(
             "renameFields", "renameMethods", "renameClasses",
-            "localNames", "lineNumbers", "fixConstants", "integerEncrypt",
+            "localNames", "lineNumbers", "fixConstants", "staticArrayShield", "integerEncrypt",
             "obfuscateNumbers", "encryptStrings", "obfuscateArithmetic",
             "obfuscateSwitches", "controlFlowFlatten", "bogusJumps", "cleanDeadCode", "stripMetadata"
     );
@@ -58,7 +58,7 @@ public class Main {
     private static final String BAD_ARGS = """
             Usage:
               java -jar kiwi-guard.jar --config=<file> [options]
-              java -jar kiwi-guard.jar --in=<in.jar> --out=<out.jar> [--preset=standard|strong|mod] [options]
+              java -jar kiwi-guard.jar --in=<in.jar> --out=<out.jar> [--preset=standard|strong|mod|max] [options]
               java -jar kiwi-guard.jar --retrace=<proguard.map> [--trace=<stacktrace.txt>]
               java -jar kiwi-guard.jar --init
 
@@ -67,7 +67,7 @@ public class Main {
               --in=<jar>          Input JAR for direct CLI mode (no config JSON required)
               --out=<jar>         Output JAR for direct CLI mode
               --libs=<dir>        Optional library directory for direct CLI mode
-              --preset=<name>     Direct mode preset: standard (default), strong, or mod
+              --preset=<name>     Direct mode preset: standard (default), strong, mod, or max
               --mapOut=<path>     Write ProGuard mapping to a custom file path
               --retrace=<map>     Deobfuscate a stack trace using a ProGuard mapping file
               --trace=<file>      Input stack trace file for --retrace (defaults to stdin)
@@ -191,7 +191,7 @@ public class Main {
         if (directMode) {
             context = buildPresetContext(cliIn, cliOut, cliLibs, preset);
             if (context == null) {
-                Logger.error("Unknown --preset '%s' (expected standard, strong, or mod)", preset);
+                Logger.error("Unknown --preset '%s' (expected standard, strong, mod, or max)", preset);
                 return 1;
             }
         } else {
@@ -258,26 +258,37 @@ public class Main {
     }
 
     private static Context buildPresetContext(String inJar, String outJar, String libsDir, String preset) {
-        if (!"standard".equals(preset) && !"strong".equals(preset) && !"mod".equals(preset)) {
+        if (!"standard".equals(preset) && !"strong".equals(preset) && !"mod".equals(preset) && !"max".equals(preset)) {
             return null;
         }
+        boolean highTier = "strong".equals(preset) || "max".equals(preset);
         var ctx = Context.newInstance()
                 .in(inJar)
                 .out(outJar)
                 .libs(libsDir)
                 .computeFrames()
                 .setAutoProtectFrameworks(true)
-                .setAggressiveOverload("strong".equals(preset));
+                .setAggressiveOverload(highTier);
 
         for (var transformer : TransformerOrder.createTransformers()) {
             boolean include = switch (preset) {
-                case "strong" -> true;
+                case "max" -> true;
+                case "strong" -> !"virtualize".equals(transformer.key());
                 case "mod" -> MOD_PRESET.contains(transformer.key());
                 default -> STANDARD_PRESET.contains(transformer.key());
             };
             if (include) {
-                if ("strong".equals(preset) && "referenceObfuscate".equals(transformer.key())) {
-                    enableBooleanSetting(transformer, "autoTargetInternal");
+                if (highTier && "referenceObfuscate".equals(transformer.key())) {
+                    setBooleanSetting(transformer, "autoTargetInternal", true);
+                }
+                if (highTier && "obfuscateArithmetic".equals(transformer.key())) {
+                    setIntSetting(transformer, "density", 1);
+                }
+                if (highTier && "integerEncrypt".equals(transformer.key())) {
+                    setBooleanSetting(transformer, "encryptSmallInts", true);
+                }
+                if ("max".equals(preset) && "controlFlowFlatten".equals(transformer.key())) {
+                    setIntSetting(transformer, "decoys", 8);
                 }
                 ctx.transformers().add(transformer);
             }
@@ -286,10 +297,20 @@ public class Main {
     }
 
     @SuppressWarnings("unchecked")
-    private static void enableBooleanSetting(dev.kxwie.studios.kiwiguard.transform.Transformer transformer, String key) {
+    private static void setBooleanSetting(dev.kxwie.studios.kiwiguard.transform.Transformer transformer, String key, boolean val) {
         for (var s : transformer.settings()) {
             if (s.key().equals(key) && s.value() instanceof Boolean) {
-                ((Setting<Boolean>) s).setValue(true);
+                ((Setting<Boolean>) s).setValue(val);
+                return;
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void setIntSetting(dev.kxwie.studios.kiwiguard.transform.Transformer transformer, String key, int val) {
+        for (var s : transformer.settings()) {
+            if (s.key().equals(key) && s.value() instanceof Integer) {
+                ((Setting<Integer>) s).setValue(val);
                 return;
             }
         }

@@ -112,9 +112,9 @@ public class ClassSaltTransformer extends Transformer {
         list
                 .add(clazz.salt().load())
                 ._int(mask).addProps(context, Property.IGNORE_INTEGER)
-                .iand()
+                .iand().addProps(context, Property.IGNORE_MBA)
                 ._int(maskedSalt ^ saltValue).addProps(context, Property.IGNORE_INTEGER)
-                .ixor()
+                .ixor().addProps(context, Property.IGNORE_MBA)
                 ._var(ISTORE, saltLocal);
 
         method.makeSalt(saltValue, saltLocal);

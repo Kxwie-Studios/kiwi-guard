@@ -9,7 +9,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square" alt="License: MIT" /></a>
   </p>
   <p>
-    22-pass bytecode obfuscator with hierarchy-aware renaming, ConstantDynamic strings, MBA arithmetic, bijective switches, and control-flow flattening. Keeps Fabric, Quilt, NeoForge, and Mixin metadata intact, verifies output with ASM <code>CheckClassAdapter</code>, and ships a ProGuard stack-trace retracer.
+    25-pass bytecode obfuscator with hierarchy-aware renaming, ephemeral <code>StackWalker</code> string decryption, static constant array shielding, quadratic MBA arithmetic, rolling-key control-flow flattening, live stackless trap dispatch, and a per-build register-based Mini-VM virtualizer. Keeps Fabric, Quilt, NeoForge, and Mixin metadata intact, verifies output with ASM <code>CheckClassAdapter</code>, and ships a ProGuard stack-trace retracer.
   </p>
   <p>
     <a href="https://github.com/Kxwie-Studios/kiwi-guard/releases/latest">Releases</a> ·
@@ -35,7 +35,7 @@ The repository includes the Maven Wrapper, so a local Maven installation is not 
 .\mvnw.cmd package
 ```
 
-This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fabric/Quilt/Mixin/Forge/NeoForge/SPI mod verification, and Java 17+ `sealed`/`record`/Multi-Release/serialization checks) and outputs a shaded JAR at `target/kiwi-guard-2.6.0.jar`.
+This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fabric/Quilt/Mixin/Forge/NeoForge/SPI mod verification, virtualized Feistel keygen tests, and Java 17+ `sealed`/`record`/Multi-Release/serialization checks) and outputs a shaded JAR at `target/kiwi-guard-3.0.0.jar`.
 
 ```bash
 ./mvnw test
@@ -46,19 +46,20 @@ This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fab
 ### Direct CLI Mode (no config file required)
 
 ```bash
-java -jar kiwi-guard-2.6.0.jar --in=app.jar --out=app-obf.jar --preset=strong --mapOut=proguard.map --verify
-java -jar kiwi-guard-2.6.0.jar --retrace=proguard.map --trace=crash.log
+java -jar kiwi-guard-3.0.0.jar --in=app.jar --out=app-obf.jar --preset=strong --mapOut=proguard.map --verify
+java -jar kiwi-guard-3.0.0.jar --in=app.jar --out=app-max.jar --preset=max --verify
+java -jar kiwi-guard-3.0.0.jar --retrace=proguard.map --trace=crash.log
 ```
 
-Available presets: `standard` (default), `strong`, and `mod` (Fabric/Quilt/Mixin/Forge safe).
+Available presets: `standard` (default), `strong`, `mod` (Fabric/Quilt/Mixin/Forge safe), and `max` (enables bytecode virtualization, static array shielding, method merging, live trap dispatch, density-1 quadratic MBA, and rolling-key flattening).
 
 ### Workspace Config Mode
 
 Generate a starter `workspace/config.json` and `workspace/exclusions.json`, or edit your own:
 
 ```bash
-java -jar kiwi-guard-2.6.0.jar --init
-java -jar kiwi-guard-2.6.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
+java -jar kiwi-guard-3.0.0.jar --init
+java -jar kiwi-guard-3.0.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
 ```
 
 ### CLI Options
@@ -66,7 +67,7 @@ java -jar kiwi-guard-2.6.0.jar --config=config.json --exclusions=exclusions.json
 | Flag | Required | Description |
 | :--- | :---: | :--- |
 | `--in=<jar>` / `--out=<jar>` | Alt | Direct CLI mode (obfuscates without authoring `config.json`) |
-| `--preset=<name>` | No | Direct mode preset: `standard`, `strong`, or `mod` |
+| `--preset=<name>` | No | Direct mode preset: `standard`, `strong`, `mod`, or `max` |
 | `--libs=<dir>` | No | Optional library directory for direct CLI mode |
 | `--init` | No | Generates starter `workspace/config.json` and `workspace/exclusions.json` |
 | `--config=<file>` | Alt | Main JSON config resolved under `workspace/` |
@@ -103,23 +104,26 @@ After a run finishes, Kiwi Guard exports mappings to both `workspace/mappings/la
     "renameFields": { "enabled": true, "preserveRecordNames": true, "renameEnumConstants": false, "prefix": "", "shuffle": true },
     "renameMethods": { "enabled": true, "prefix": "", "shuffle": true },
     "renameClasses": { "enabled": true, "prefix": "", "randomize": true, "widenAccess": true },
-    "localNames": { "enabled": true },
+    "localNames": { "enabled": true, "multiplexSlots": true },
     "lineNumbers": { "enabled": true, "remove": true },
+    "methodMerge": { "enabled": true, "packErased": true },
     "methodSalting": { "enabled": true },
     "classSalting": { "enabled": true, "unifyAccess": true },
     "methodParameterObfuscate": { "enabled": true },
     "fixConstants": { "enabled": true },
-    "integerEncrypt": { "enabled": true },
+    "staticArrayShield": { "enabled": true },
+    "integerEncrypt": { "enabled": true, "encryptSmallInts": false, "inlineSynthesis": true },
     "obfuscateNumbers": { "enabled": true, "longs": true, "floats": true, "doubles": true },
-    "encryptStrings": { "enabled": true, "translateConcat": true, "minLength": 2, "mode": "mixed", "useCondy": true },
-    "obfuscateArithmetic": { "enabled": true, "density": 2, "longs": true, "nested": true, "iinc": true },
-    "obfuscateSwitches": { "enabled": true, "decoys": 2 },
-    "controlFlowFlatten": { "enabled": true, "useSalt": true },
-    "controlFlowShuffle": { "enabled": true },
-    "bogusJumps": { "enabled": true, "density": 8 },
-    "exceptionFlow": { "enabled": true },
-    "cleanDeadCode": { "enabled": true },
+    "encryptStrings": { "enabled": true, "translateConcat": true, "minLength": 2, "mode": "mixed", "useCondy": true, "ephemeralStrings": true },
     "referenceObfuscate": { "enabled": true, "autoTargetInternal": false },
+    "virtualize": { "enabled": false, "classRegex": ".*", "methodRegex": ".*", "annotationsOnly": false, "maxMethods": 64, "minInsns": 12 },
+    "bogusJumps": { "enabled": true, "density": 8 },
+    "obfuscateArithmetic": { "enabled": true, "density": 2, "longs": true, "nested": true, "iinc": true, "quadratic": true, "threeVar": true, "extendedOps": true },
+    "obfuscateSwitches": { "enabled": true, "decoys": 3 },
+    "controlFlowFlatten": { "enabled": true, "useSalt": true, "decoys": 6 },
+    "controlFlowShuffle": { "enabled": true },
+    "exceptionFlow": { "enabled": true, "maxTransitions": 5 },
+    "cleanDeadCode": { "enabled": true },
     "stripMetadata": { "enabled": true, "stripSourceFile": true, "stripSignatures": false, "stripInnerClasses": false, "markSynthetic": true }
   }
 }
@@ -132,36 +136,28 @@ After a run finishes, Kiwi Guard exports mappings to both `workspace/mappings/la
 | `trim` | `classes`, `fields`, `methods` | Removes unreferenced non-hierarchical members and unreferenced empty classes |
 | `renameFields` | `preserveRecordNames`, `renameEnumConstants`, `prefix`, `shuffle` | Renames fields across class hierarchies; preserves Java record names and `ACC_ENUM` constants by default |
 | `renameMethods` | `prefix`, `shuffle` | Renames methods across inheritance trees, preserving library overrides, record accessors, and `LambdaMetafactory` SAM names |
-| `renameClasses` | `prefix`, `randomize`, `widenAccess` | Renames classes while preserving bidirectional `NestHost`/`NestMembers` and Java 17+ `sealed`/`PermittedSubclasses` package affinity, skips `module-info.class`, widens access safely, and remaps `MANIFEST.MF`, `fabric.mod.json`, and `META-INF/services/*` |
-| `localNames` | none | Clears `LocalVariableTable` and method parameter metadata |
+| `renameClasses` | `prefix`, `randomize`, `widenAccess` | Renames classes while preserving bidirectional `NestHost`/`NestMembers` and Java 17+ `sealed`/`PermittedSubclasses` package affinity, skips `module-info.class`, widens access safely, and remaps `MANIFEST.MF`, `fabric.mod.json`, `quilt.mod.json`, and `META-INF/services/*` |
+| `localNames` | `multiplexSlots` | Clears `LocalVariableTable` and parameter metadata, and multiplexes disjoint single-word local slots across types |
 | `lineNumbers` | `remove` | Strips line number tables (`true`) or randomizes line numbers (`false`) |
+| `methodMerge` | `packErased` | Merges eligible `private static` methods into encrypted `LOOKUPSWITCH` dispatchers |
 | `methodSalting` | none | Injects an `int` salt parameter propagated across call sites while preserving serialization hooks and record accessors |
-| `classSalting` | `unifyAccess` | Adds per-class runtime salt fields initialized via a chunked dispatcher with dynamic init-order lookup |
+| `classSalting` | `unifyAccess` | Adds per-class runtime salt fields derived via nonlinear FNV/SplitMix helpers and quadratic-masked class keys |
 | `methodParameterObfuscate` | none | Appends an actively checked `int` parameter bound to call sites via salt masks |
 | `fixConstants` | none | Moves `ConstantValue` static field initializers into `<clinit>` so later passes can encrypt them |
-| `integerEncrypt` | none | Encrypts integer pushes into a class-scoped packed array unpacked at `<clinit>` |
+| `staticArrayShield` | none | Deletes read-only non-escaping `static final int[]` and `byte[]` fields and serves elements through a permuted SplitMix64 oracle |
+| `integerEncrypt` | `encryptSmallInts`, `inlineSynthesis` | Synthesizes integer constants via quadratic permutation polynomials and encrypted class-scoped pools |
 | `obfuscateNumbers` | `longs`, `floats`, `doubles` | Obfuscates `long`, `float`, and `double` constants using salt-coupled XOR masks and raw-bit conversions |
-| `encryptStrings` | `translateConcat`, `minLength`, `mode`, `useCondy` | Translates `StringConcatFactory` indys and encrypts strings (`mixed`, `default`, `xor`, `aes`, `condy`) with cached caller-bound decryptors, Java 11+ `ConstantDynamic` loading, and salt-masked AES key/IV reconstruction |
-| `obfuscateArithmetic` | `density`, `longs`, `nested`, `iinc` | Rewrites `int`/`long` bitwise/arithmetic ops and `IINC` into bit-exact nested & affine Mixed Boolean-Arithmetic (MBA) identities |
-| `obfuscateSwitches` | `decoys` | Rewrites `TABLESWITCH`/`LOOKUPSWITCH` tables into salted bijective `(v * oddMul) ^ mask` `LOOKUPSWITCH` tables with decoy trampolines |
-| `controlFlowFlatten` | `useSalt` | Routes blocks with matching stack frames through a `LOOKUPSWITCH` dispatcher |
+| `encryptStrings` | `translateConcat`, `minLength`, `mode`, `useCondy`, `ephemeralStrings` | Translates `StringConcatFactory` indys and encrypts strings (`mixed`, `ephemeral`, `stackwalker`, `default`, `xor`, `aes`, `condy`) with zero global caches or `.intern()` by default and `StackWalker`-bound ephemeral decryption |
+| `referenceObfuscate` | `autoTargetInternal` | Rewrites matched (or auto-targeted internal) safe method and field accesses (including same-class private methods) to `invokedynamic` with stream-encrypted target descriptors |
+| `virtualize` | `classRegex`, `methodRegex`, `annotationsOnly`, `maxMethods`, `minInsns` | Compiles matched or `@KiwiVirtualize`-annotated methods into a per-build randomized register-based Mini-VM whose interpreter is itself obfuscated by downstream MBA and CFF passes |
+| `bogusJumps` | `density` | Inserts two-variable live-local ARX/bijection opaque predicates routed to state-mutating fake paths |
+| `obfuscateArithmetic` | `density`, `longs`, `nested`, `iinc`, `quadratic`, `threeVar`, `extendedOps` | Rewrites `int`/`long` arithmetic, shifts, `IMUL`, `INEG`, `IINC`, and `IF_ICMPEQ`/`IF_ICMPNE` using 3-variable MBA and 32/64-bit quadratic permutation polynomials |
+| `obfuscateSwitches` | `decoys` | Rewrites `TABLESWITCH`/`LOOKUPSWITCH` tables into salted bijective `(v * oddMul) ^ mask` `LOOKUPSWITCH` tables with state-mutating decoys |
+| `controlFlowFlatten` | `useSalt`, `decoys` | Normalizes locals, spills cross-block stack values, and routes control-flow edges through a rolling-key nonlinear `LOOKUPSWITCH` dispatcher with state-mutating decoys |
 | `controlFlowShuffle` | none | Reorders basic blocks in methods without try-catch tables and repairs fall-through jumps |
-| `bogusJumps` | `density` | Inserts salt- or live-local-seeded opaque predicates with diverging `IllegalStateException` dead traps |
-| `exceptionFlow` | none | Attaches bogus `TryCatchBlockNode` ranges backed by out-of-range rethrow handlers |
+| `exceptionFlow` | `maxTransitions` | Converts selected transitions into stackless custom `RuntimeException` throws inside overlapping `try` ranges caught by a shared `catch` dispatcher |
 | `cleanDeadCode` | none | Removes unreachable instructions and prunes dead try-catch entries |
-| `referenceObfuscate` | `autoTargetInternal` | Rewrites matched (or auto-targeted internal) safe method and field accesses to `invokedynamic` with XOR-encrypted target descriptors |
 | `stripMetadata` | `stripSourceFile`, `stripSignatures`, `stripInnerClasses`, `markSynthetic` | Strips debug/identifying attributes and marks obfuscated members `ACC_SYNTHETIC` |
-
-## Benchmark
-
-Measured with `python scripts/benchmark.py` (2,000,000 iterations of a switch + arithmetic + string workload on JDK 21, verified with `--verify` and matching output checksum across all presets):
-
-| Preset | Output JAR | Throughput | Obfuscate + Verify |
-| :--- | :---: | :---: | :---: |
-| `baseline` | 1,433 B | 2.81 ns/op | - |
-| `mod` | 3,143 B | 5.86 ns/op | 220 ms |
-| `standard` | 4,704 B | 9.07 ns/op | 247 ms |
-| `strong` | 6,979 B | 10.02 ns/op | 283 ms |
 
 ## Framework & Mod Protection (`autoProtectFrameworks`)
 

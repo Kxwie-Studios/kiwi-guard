@@ -9,22 +9,15 @@ import dev.kxwie.studios.kiwiguard.transform.Setting;
 import dev.kxwie.studios.kiwiguard.transform.Transformer;
 import dev.kxwie.studios.kiwiguard.tree.impl.JMethod;
 import dev.kxwie.studios.kiwiguard.utils.ASMUtils;
-import org.objectweb.asm.tree.AbstractInsnNode;
-import org.objectweb.asm.tree.InsnList;
-import org.objectweb.asm.tree.InsnNode;
-import org.objectweb.asm.tree.JumpInsnNode;
-import org.objectweb.asm.tree.LabelNode;
-import org.objectweb.asm.tree.LookupSwitchInsnNode;
-import org.objectweb.asm.tree.MethodInsnNode;
-import org.objectweb.asm.tree.TableSwitchInsnNode;
-import org.objectweb.asm.tree.TypeInsnNode;
-import org.objectweb.asm.tree.VarInsnNode;
+import dev.kxwie.studios.kiwiguard.utils.MathPermutations;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.*;
 
 import java.util.ArrayList;
 import java.util.Random;
 
 public class BogusJumpTransformer extends Transformer {
-    private static final int MAX_METHOD_INSNS = 3500;
+    private static final int MAX_METHOD_INSNS = 4000;
     private final Setting<Integer> density = setting("density", 8);
 
     public BogusJumpTransformer() {
@@ -36,14 +29,14 @@ public class BogusJumpTransformer extends Transformer {
         var rng = rng(context);
         int stride = Math.max(2, density.value());
 
-        for (var clazz : context.classes()) {
-            if (clazz.isModule()) continue;
+        for (var clazz : context.transformTargets()) {
+            if (clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION)) continue;
             if (Exclusions.BOGUS_JUMP.excluded(clazz)) continue;
 
             for (var method : clazz.methods()) {
-                if (cantEditMethod(clazz, method)) continue;
+                if (cantObfuscateBody(clazz, method, true, true)) continue;
                 if (Exclusions.BOGUS_JUMP.excluded(method)) continue;
-                if (method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR)) continue;
+                if (method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR, Property.IGNORE_FLOW)) continue;
 
                 var insns = method.insns();
                 if (insns.size() < 5 || insns.size() > MAX_METHOD_INSNS) continue;
@@ -57,22 +50,44 @@ public class BogusJumpTransformer extends Transformer {
                     if (op < 0) continue;
                     if (ASMUtils.isReturn(insn) || op == ATHROW) continue;
                     if (insn instanceof JumpInsnNode || insn instanceof TableSwitchInsnNode || insn instanceof LookupSwitchInsnNode) continue;
+                    var f = frames.get(insn);
+                    if (f == null || !f.isInitThis()) continue;
                     candidates.add(insn);
                 }
 
+                if (candidates.isEmpty()) continue;
+
+                int origMaxLocals = method.maxLocals();
+                int shadowVar = -1;
+                int v1Slot = -1;
+                int v2Slot = -1;
+                int tmpSlot = -1;
                 int inserted = 0;
+
+                int maxInsertions = 24;
+                int effectiveStride = Math.max(stride, Math.max(1, candidates.size() / maxInsertions));
                 for (int i = 0; i < candidates.size(); i++) {
-                    if (i % stride != 0) continue;
-                    if (insns.size() > MAX_METHOD_INSNS) break;
+                    if (i % effectiveStride != 0) continue;
+                    if (inserted >= maxInsertions || insns.size() > MAX_METHOD_INSNS) break;
 
                     var insn = candidates.get(i);
                     var frame = frames.get(insn);
                     if (frame == null) continue;
 
-                    var realLabel = new LabelNode();
-                    var deadLabel = new LabelNode();
-                    var list = buildOpaquePredicate(method, frame, deadLabel, realLabel, rng);
+                    if (shadowVar == -1) {
+                        shadowVar = method.allocVar(Type.INT_TYPE);
+                        v1Slot = method.allocVar(Type.INT_TYPE);
+                        v2Slot = method.allocVar(Type.INT_TYPE);
+                        tmpSlot = method.allocVar(Type.INT_TYPE);
+                        var init = new InsnList();
+                        init.add(ASMUtils.pushInt(rng.nextInt()));
+                        init.add(new VarInsnNode(ISTORE, shadowVar));
+                        insns.insert(init);
+                    }
 
+                    var realLabel = new LabelNode();
+                    var fakeLabel = new LabelNode();
+                    var list = buildOpaquePredicate(method, frame, origMaxLocals, shadowVar, v1Slot, v2Slot, tmpSlot, fakeLabel, realLabel, rng);
                     insns.insertBefore(insn, list);
                     inserted++;
                 }
@@ -82,95 +97,150 @@ public class BogusJumpTransformer extends Transformer {
         }
     }
 
-    private static int findLiveIntLocal(SimpleFrame frame, Random rng) {
+    private static int[] pickTwoIntLocals(JMethod method, SimpleFrame frame, int origMaxLocals, Random rng) {
         var ints = new ArrayList<Integer>();
-        for (int i = 0; i < frame.getLocals(); i++) {
+        int limit = Math.min(origMaxLocals, frame.getLocals());
+        for (int i = 0; i < limit; i++) {
             if (SimpleValue.INT_VALUE.equals(frame.getLocal(i))) {
                 ints.add(i);
             }
         }
-        return ints.isEmpty() ? -1 : ints.get(rng.nextInt(ints.size()));
+        int first = method.canSalt(frame) ? method.salt().local()
+                : (ints.isEmpty() ? -1 : ints.get(rng.nextInt(ints.size())));
+        int second = -1;
+        for (int s : ints) {
+            if (s != first) {
+                second = s;
+                break;
+            }
+        }
+        return new int[]{first, second};
     }
 
     private InsnList buildOpaquePredicate(
             JMethod method,
             SimpleFrame frame,
-            LabelNode deadLabel,
+            int origMaxLocals,
+            int shadowVar,
+            int v1Slot,
+            int v2Slot,
+            int tmpSlot,
+            LabelNode fakeLabel,
             LabelNode realLabel,
             Random rng
     ) {
         var list = new InsnList();
-        int variant = rng.nextInt(6);
+        var locals = pickTwoIntLocals(method, frame, origMaxLocals, rng);
 
-        if (method.canSalt(frame)) {
-            list.add(method.salt().load());
+        if (locals[0] >= 0) {
+            list.add(new VarInsnNode(ILOAD, locals[0]));
         } else {
-            int liveLocal = findLiveIntLocal(frame, rng);
-            if (liveLocal >= 0) {
-                list.add(new VarInsnNode(ILOAD, liveLocal));
-            } else {
-                list.add(ASMUtils.pushInt(rng.nextInt()));
-            }
+            list.add(new VarInsnNode(ILOAD, shadowVar));
         }
+        list.add(new VarInsnNode(ISTORE, v1Slot));
+
+        if (locals[1] >= 0) {
+            list.add(new VarInsnNode(ILOAD, locals[1]));
+        } else {
+            list.add(new VarInsnNode(ILOAD, v1Slot));
+            list.add(ASMUtils.pushInt(rng.nextInt()));
+            list.add(new InsnNode(IXOR));
+        }
+        list.add(new VarInsnNode(ISTORE, v2Slot));
+
+        int variant = rng.nextInt(4);
+        int oddA = rng.nextInt() | 1;
+        if (oddA == 1 || oddA == -1) oddA = 0x3D1B7A29;
+        int cConst = rng.nextInt();
 
         switch (variant) {
             case 0 -> {
-                list.add(new InsnNode(DUP));
-                list.add(new InsnNode(ICONST_1));
-                list.add(new InsnNode(IADD));
-                list.add(new InsnNode(IMUL));
-                list.add(new InsnNode(ICONST_1));
-                list.add(new InsnNode(IAND));
-                list.add(new JumpInsnNode(IFNE, deadLabel));
+                var twin = MathPermutations.DisguisedTwinPoly32.random(rng);
+                twin.emitEvalA(list, v1Slot);
+                twin.emitEvalB(list, v1Slot, tmpSlot);
+                list.add(new JumpInsnNode(IF_ICMPEQ, fakeLabel));
             }
             case 1 -> {
-                list.add(new InsnNode(ICONST_1));
-                list.add(new InsnNode(IOR));
-                list.add(new JumpInsnNode(IFEQ, deadLabel));
+                var twin = MathPermutations.DisguisedTwinPoly32.random(rng);
+                list.add(new VarInsnNode(ILOAD, v1Slot));
+                list.add(ASMUtils.pushInt(oddA));
+                list.add(new InsnNode(IMUL));
+                list.add(new VarInsnNode(ILOAD, v2Slot));
+                list.add(new InsnNode(IADD));
+                list.add(ASMUtils.pushInt(cConst));
+                list.add(new InsnNode(IXOR));
+                list.add(new VarInsnNode(ISTORE, v1Slot));
+                twin.emitEvalA(list, v1Slot);
+                twin.emitEvalB(list, v1Slot, tmpSlot);
+                list.add(new JumpInsnNode(IF_ICMPEQ, fakeLabel));
             }
             case 2 -> {
-                list.add(new InsnNode(DUP));
-                list.add(new InsnNode(IMUL));
-                list.add(new InsnNode(ICONST_3));
-                list.add(new InsnNode(IAND));
-                list.add(new InsnNode(ICONST_2));
-                list.add(new JumpInsnNode(IF_ICMPEQ, deadLabel));
-            }
-            case 3 -> {
-                list.add(new InsnNode(DUP));
-                list.add(new InsnNode(IMUL));
-                list.add(new InsnNode(ICONST_3));
-                list.add(new InsnNode(IAND));
-                list.add(new InsnNode(ICONST_3));
-                list.add(new JumpInsnNode(IF_ICMPEQ, deadLabel));
-            }
-            case 4 -> {
-                list.add(new InsnNode(ICONST_1));
+                var twin = MathPermutations.DisguisedTwinPoly32.random(rng);
+                int rot = 5 + rng.nextInt(21);
+                twin.emitEvalA(list, v1Slot);
+                list.add(new VarInsnNode(ISTORE, tmpSlot));
+                list.add(new VarInsnNode(ILOAD, tmpSlot));
+                list.add(ASMUtils.pushInt(rot));
+                list.add(new InsnNode(ISHL));
+                list.add(new VarInsnNode(ILOAD, tmpSlot));
+                list.add(ASMUtils.pushInt(32 - rot));
+                list.add(new InsnNode(IUSHR));
                 list.add(new InsnNode(IOR));
-                list.add(new InsnNode(DUP));
-                list.add(new InsnNode(IMUL));
-                list.add(ASMUtils.pushInt(7));
-                list.add(new InsnNode(IAND));
-                list.add(new InsnNode(ICONST_1));
-                list.add(new JumpInsnNode(IF_ICMPNE, deadLabel));
+
+                twin.emitEvalB(list, v1Slot, tmpSlot);
+                list.add(new VarInsnNode(ISTORE, tmpSlot));
+                list.add(new VarInsnNode(ILOAD, tmpSlot));
+                list.add(ASMUtils.pushInt(rot));
+                list.add(new InsnNode(ISHL));
+                list.add(new VarInsnNode(ILOAD, tmpSlot));
+                list.add(ASMUtils.pushInt(32 - rot));
+                list.add(new InsnNode(IUSHR));
+                list.add(new InsnNode(IOR));
+                list.add(new JumpInsnNode(IF_ICMPEQ, fakeLabel));
             }
             default -> {
-                list.add(new InsnNode(DUP));
-                list.add(new InsnNode(ICONST_1));
-                list.add(new InsnNode(IADD));
+                var twin = MathPermutations.DisguisedTwinPoly32.random(rng);
+                twin.emitEvalA(list, v1Slot);
+                list.add(new VarInsnNode(ILOAD, v2Slot));
                 list.add(new InsnNode(IXOR));
-                list.add(new InsnNode(ICONST_1));
-                list.add(new InsnNode(IAND));
-                list.add(new JumpInsnNode(IFEQ, deadLabel));
+                twin.emitEvalB(list, v1Slot, tmpSlot);
+                list.add(new VarInsnNode(ILOAD, v2Slot));
+                list.add(new InsnNode(IXOR));
+                list.add(new JumpInsnNode(IF_ICMPEQ, fakeLabel));
             }
         }
 
         list.add(new JumpInsnNode(GOTO, realLabel));
-        list.add(deadLabel);
-        list.add(new TypeInsnNode(NEW, "java/lang/IllegalStateException"));
-        list.add(new InsnNode(DUP));
-        list.add(new MethodInsnNode(INVOKESPECIAL, "java/lang/IllegalStateException", "<init>", "()V", false));
-        list.add(new InsnNode(ATHROW));
+        list.add(fakeLabel);
+        int fakeMul = rng.nextInt() | 1;
+        int fakeAdd = rng.nextInt();
+        if (frame.getStackSize() == 0 && rng.nextInt(4) == 0) {
+            var fakeLoop = new LabelNode();
+            list.add(fakeLoop);
+            list.add(new VarInsnNode(ILOAD, shadowVar));
+            list.add(ASMUtils.pushInt(fakeMul));
+            list.add(new InsnNode(IMUL));
+            list.add(new VarInsnNode(ILOAD, v1Slot));
+            list.add(new InsnNode(IXOR));
+            list.add(ASMUtils.pushInt(fakeAdd));
+            list.add(new InsnNode(IADD));
+            list.add(new InsnNode(DUP));
+            list.add(new VarInsnNode(ISTORE, shadowVar));
+            list.add(new InsnNode(ICONST_1));
+            list.add(new InsnNode(IOR));
+            list.add(new JumpInsnNode(IFEQ, fakeLoop));
+        } else {
+            list.add(new VarInsnNode(ILOAD, shadowVar));
+            list.add(ASMUtils.pushInt(fakeMul));
+            list.add(new InsnNode(IMUL));
+            list.add(new VarInsnNode(ILOAD, v1Slot));
+            list.add(new InsnNode(IXOR));
+            list.add(new VarInsnNode(ILOAD, v2Slot));
+            list.add(new InsnNode(IADD));
+            list.add(ASMUtils.pushInt(fakeAdd));
+            list.add(new InsnNode(IXOR));
+            list.add(new VarInsnNode(ISTORE, shadowVar));
+        }
         list.add(realLabel);
         return list;
     }

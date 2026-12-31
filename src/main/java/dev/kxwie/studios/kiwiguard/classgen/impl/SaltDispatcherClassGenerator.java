@@ -6,71 +6,100 @@ import dev.kxwie.studios.kiwiguard.property.Property;
 import dev.kxwie.studios.kiwiguard.tree.impl.JClass;
 import dev.kxwie.studios.kiwiguard.tree.impl.JField;
 import dev.kxwie.studios.kiwiguard.tree.impl.JMethod;
+import dev.kxwie.studios.kiwiguard.utils.ASMUtils;
 import dev.kxwie.studios.kiwiguard.utils.InsnBuilder;
+import dev.kxwie.studios.kiwiguard.utils.MathPermutations;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.LabelNode;
 
-import java.security.SecureRandom;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.Random;
 
 public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
     private static final int PRIVATE_STATIC = ACC_PRIVATE | ACC_STATIC;
     private static final int PUBLIC_STATIC = ACC_PUBLIC | ACC_STATIC;
     private static final String MAP_TYPE = "Ljava/util/Map;";
-    private static final SecureRandom random = new SecureRandom();
 
     private JField indyDispatcherClassField;
-    private JClass indyClass;
     private JClass clazz;
-
-    private final Map<JClass, Integer> fakeValues = new HashMap<>();
+    private long mixerSeed;
+    private MathPermutations.ArxMix64 arxMix;
+    private long hashOffset;
+    private long hashPrime;
 
     @Override
     public JClass create(Context context) {
-        fakeValues.clear();
-        indyClass = null;
+        var rng = context.random("saltDispatcher");
+        mixerSeed = rng.nextLong();
+        arxMix = MathPermutations.ArxMix64.random(rng);
+        hashOffset = rng.nextLong() | 1L;
+        long hp = rng.nextLong() | 1L;
+        hashPrime = (hp == 1L || hp == -1L) ? 0x100000001b3L : hp;
         clazz = context.createClass("java/lang/Object", ACC_PUBLIC);
-        var classValues         = clazz.createField(PRIVATE_STATIC, context.dictionary().newFieldName(clazz, MAP_TYPE), MAP_TYPE);
-        var initializedValues   = clazz.createField(PRIVATE_STATIC, context.dictionary().newFieldName(clazz, MAP_TYPE), MAP_TYPE);
+        clazz.properties().add(Property.SYNTHETIC_HELPER);
+
+        var initializedValues = clazz.createField(PRIVATE_STATIC, context.dictionary().newFieldName(clazz, MAP_TYPE), MAP_TYPE);
         indyDispatcherClassField = clazz.createField(PUBLIC_STATIC, context.dictionary().newFieldName(clazz, "Ljava/lang/Class;"), "Ljava/lang/Class;");
 
         var hasher = generateHasher(context);
-        var initializerMethod = addClassValueInit(context, clazz, classValues);
-        var retriever = createRetrieverMethod(context, classValues, initializedValues, hasher);
-        var retrieverOrder = createOrderedRetrieverMethod(context, classValues, initializedValues, hasher);
+        var mixer = generateMixer(context);
+        var derive = createDeriveMethod(context, hasher, mixer);
+        var deriveRecord = createDeriveRecordMethod(context, initializedValues, hasher, mixer);
+        var deriveOrdered = createOrderedDeriveMethod(context, initializedValues, hasher, mixer);
 
-        initialize(context, retriever, retrieverOrder);
-        initializeFields(classValues, initializedValues, initializerMethod);
+        initialize(context, rng, derive, deriveRecord, deriveOrdered);
+        initializeFields(initializedValues);
         return clazz;
     }
 
-    public void initialize(Context context, JMethod retriever, JMethod retrieverOrder) {
-        for(var c : context.classes()) {
-            if(!c.hasSalt())
+    private void initialize(Context context, Random rng, JMethod derive, JMethod deriveRecord, JMethod deriveOrdered) {
+        for (var c : context.classes()) {
+            if (!c.hasSalt())
                 continue;
 
-            var list = new InsnBuilder();
-            if(c.hasFirstInitializerClass() && c.getFirstInitializerClass().hasSalt()) {
-                long initHash = hash(c.getFirstInitializerClass().name().replace('/', '.'));
-                list.label(new LabelNode())
-                        .method(INVOKESTATIC, "java/lang/invoke/MethodHandles", "lookup", "()Ljava/lang/invoke/MethodHandles$Lookup;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
-                        .method(INVOKEVIRTUAL, "java/lang/invoke/MethodHandles$Lookup", "lookupClass", "()Ljava/lang/Class;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
-                        
-                        ._int(fakeValues.get(c)).addProps(context, Property.IGNORE_INTEGER)
-                        ._long(initHash).addProps(context, Property.IGNORE_INTEGER)
-                        .method(INVOKESTATIC, clazz.name(), retrieverOrder.name(), retrieverOrder.desc()).addProps(context, Property.IGNORE_REF_OBFUSCATION)
-                        .add(c.salt().store());
-            } else {
-                list.label(new LabelNode())
-                        .method(INVOKESTATIC, "java/lang/invoke/MethodHandles", "lookup", "()Ljava/lang/invoke/MethodHandles$Lookup;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
-                        .method(INVOKEVIRTUAL, "java/lang/invoke/MethodHandles$Lookup", "lookupClass", "()Ljava/lang/Class;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
-                        
-                        ._int(fakeValues.get(c)).addProps(context, Property.IGNORE_INTEGER)
-                        .method(INVOKESTATIC, clazz.name(), retriever.name(), retriever.desc()).addProps(context, Property.IGNORE_REF_OBFUSCATION)
-                        .add(c.salt().store());
+            var name = c.name().replace('/', '.');
+            long nameHash = customHash(name);
+            long keyA = rng.nextLong();
+            int mixed = arxMix.mix32(nameHash ^ keyA ^ mixerSeed);
+            int targetSalt = c.salt().value();
+            boolean hasOrder = c.hasFirstInitializerClass() && c.getFirstInitializerClass().hasSalt();
+            boolean isDependency = !c.initializes().isEmpty();
+
+            int rawKeyB = hasOrder
+                    ? (targetSalt ^ mixed ^ c.getFirstInitializerClass().salt().value())
+                    : (targetSalt ^ mixed);
+
+            var poly = MathPermutations.QuadPoly32.random(rng);
+            int encodedKeyB = poly.eval(rawKeyB);
+            var decodeKeyB = new InsnList();
+            decodeKeyB.add(context.properties().add(ASMUtils.pushInt(encodedKeyB), Property.IGNORE_INTEGER));
+            poly.emitInverseStackOnly(decodeKeyB);
+            for (var insn : decodeKeyB) {
+                if (ASMUtils.isIntPush(insn)) {
+                    context.properties().add(insn, Property.IGNORE_INTEGER);
+                }
             }
+
+            var list = new InsnBuilder();
+            list.label(new LabelNode())
+                    .method(INVOKESTATIC, "java/lang/invoke/MethodHandles", "lookup", "()Ljava/lang/invoke/MethodHandles$Lookup;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
+                    .method(INVOKEVIRTUAL, "java/lang/invoke/MethodHandles$Lookup", "lookupClass", "()Ljava/lang/Class;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
+                    ._long(keyA)
+                    .add(decodeKeyB);
+
+            if (hasOrder) {
+                long initHash = customHash(c.getFirstInitializerClass().name().replace('/', '.'));
+                list._long(initHash)
+                        .method(INVOKESTATIC, clazz.name(), deriveOrdered.name(), deriveOrdered.desc()).addProps(context, Property.IGNORE_REF_OBFUSCATION);
+            } else if (isDependency) {
+                list.method(INVOKESTATIC, clazz.name(), deriveRecord.name(), deriveRecord.desc()).addProps(context, Property.IGNORE_REF_OBFUSCATION);
+            } else {
+                list.method(INVOKESTATIC, clazz.name(), derive.name(), derive.desc()).addProps(context, Property.IGNORE_REF_OBFUSCATION);
+            }
+
+            list.add(c.salt().store());
 
             var clinit = c.findOrCreateClinit();
             clinit.setSafeInsn(list.result().getLast());
@@ -78,246 +107,200 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
         }
     }
 
-    private void initializeFields(JField classValues, JField initializedValues, JMethod initializerMethod) {
+    private void initializeFields(JField initializedValues) {
         var clinit = clazz.findOrCreateClinit();
-
         var builder = new InsnBuilder();
         builder.label(new LabelNode())
-                .type(NEW, "java/util/HashMap")
-                .dup()
-                .method(INVOKESPECIAL, "java/util/HashMap", "<init>", "()V")
-                .field(PUTSTATIC, clazz.name(), classValues.name(), classValues.desc())
-
-                .label(new LabelNode())
                 .type(NEW, "java/util/concurrent/ConcurrentHashMap")
                 .dup()
                 .method(INVOKESPECIAL, "java/util/concurrent/ConcurrentHashMap", "<init>", "()V")
-                .field(PUTSTATIC, clazz.name(), initializedValues.name(), initializedValues.desc())
-
-                .label(new LabelNode())
-                .method(INVOKESTATIC, clazz.name(), initializerMethod.name(), initializerMethod.desc());
-
+                .field(PUTSTATIC, clazz.name(), initializedValues.name(), initializedValues.desc());
         clinit.insns().insert(builder.result());
     }
 
-    private JMethod createOrderedRetrieverMethod(Context context, JField classValues, JField initializedValues, JMethod hasher) {
-        var desc = "(Ljava/lang/Object;IJ)I";
+    private JMethod createDeriveMethod(Context context, JMethod hasher, JMethod mixer) {
+        var desc = "(Ljava/lang/Object;JI)I";
         var method = clazz.createMethod(PUBLIC_STATIC, context.dictionary().newMethodName(clazz, desc), desc);
-
         var objLocal = method.allocVar();
-        var nLocal = method.allocVar(Type.INT_TYPE);
+        var keyALocal = method.allocVar(Type.LONG_TYPE);
+        var keyBLocal = method.allocVar(Type.INT_TYPE);
+
+        new InsnBuilder(method.insns())
+                .label(new LabelNode())
+                ._var(ALOAD, objLocal)
+                .type(CHECKCAST, "java/lang/Class")
+                .method(INVOKEVIRTUAL, "java/lang/Class", "getName", "()Ljava/lang/String;")
+                .method(INVOKESTATIC, clazz.name(), hasher.name(), hasher.desc())
+                ._var(LLOAD, keyALocal)
+                .lxor()
+                ._long(mixerSeed)
+                .lxor()
+                .method(INVOKESTATIC, clazz.name(), mixer.name(), mixer.desc())
+                ._var(ILOAD, keyBLocal)
+                .ixor()
+                ._ireturn();
+
+        return method;
+    }
+
+    private JMethod createDeriveRecordMethod(Context context, JField initializedValues, JMethod hasher, JMethod mixer) {
+        var desc = "(Ljava/lang/Object;JI)I";
+        var method = clazz.createMethod(PUBLIC_STATIC, context.dictionary().newMethodName(clazz, desc), desc);
+        var objLocal = method.allocVar();
+        var keyALocal = method.allocVar(Type.LONG_TYPE);
+        var keyBLocal = method.allocVar(Type.INT_TYPE);
+        var nameHashLocal = method.allocVar(Type.LONG_TYPE);
+        var resLocal = method.allocVar(Type.INT_TYPE);
+
+        new InsnBuilder(method.insns())
+                .label(new LabelNode())
+                ._var(ALOAD, objLocal)
+                .type(CHECKCAST, "java/lang/Class")
+                .method(INVOKEVIRTUAL, "java/lang/Class", "getName", "()Ljava/lang/String;")
+                .method(INVOKESTATIC, clazz.name(), hasher.name(), hasher.desc())
+                .dup2()
+                ._var(LSTORE, nameHashLocal)
+                ._var(LLOAD, keyALocal)
+                .lxor()
+                ._long(mixerSeed)
+                .lxor()
+                .method(INVOKESTATIC, clazz.name(), mixer.name(), mixer.desc())
+                ._var(ILOAD, keyBLocal)
+                .ixor()
+                ._var(ISTORE, resLocal)
+                .field(GETSTATIC, clazz.name(), initializedValues.name(), initializedValues.desc())
+                ._var(LLOAD, nameHashLocal)
+                .method(INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;")
+                ._var(ILOAD, resLocal)
+                .method(INVOKESTATIC, "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;")
+                .method(INVOKEINTERFACE, "java/util/Map", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", true)
+                .pop()
+                ._var(ILOAD, resLocal)
+                ._ireturn();
+
+        return method;
+    }
+
+    private JMethod createOrderedDeriveMethod(Context context, JField initializedValues, JMethod hasher, JMethod mixer) {
+        var desc = "(Ljava/lang/Object;JIJ)I";
+        var method = clazz.createMethod(PUBLIC_STATIC, context.dictionary().newMethodName(clazz, desc), desc);
+        var objLocal = method.allocVar();
+        var keyALocal = method.allocVar(Type.LONG_TYPE);
+        var keyBLocal = method.allocVar(Type.INT_TYPE);
         var initHashLocal = method.allocVar(Type.LONG_TYPE);
 
         var callerSalt = method.allocVar(Type.INT_TYPE);
         var foundVal = method.allocVar();
-        var hash = method.allocVar(Type.INT_TYPE);
-
+        var nameHashLocal = method.allocVar(Type.LONG_TYPE);
+        var resLocal = method.allocVar(Type.INT_TYPE);
         var doneLookup = new LabelNode();
 
-        var body = new InsnBuilder(method.insns());
-        body.add(new LabelNode())
+        new InsnBuilder(method.insns())
+                .label(new LabelNode())
                 ._int(0)
                 ._var(ISTORE, callerSalt)
-
                 .field(GETSTATIC, clazz.name(), initializedValues.name(), initializedValues.desc())
                 ._var(LLOAD, initHashLocal)
                 .method(INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;")
-                .method(INVOKEINTERFACE, "java/util/Map", "get", "(Ljava/lang/Object;)Ljava/lang/Object;")
+                .method(INVOKEINTERFACE, "java/util/Map", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", true)
                 ._var(ASTORE, foundVal)
-
                 ._var(ALOAD, foundVal)
                 .jump(IFNULL, doneLookup)
-
                 ._var(ALOAD, foundVal)
                 .type(CHECKCAST, "java/lang/Integer")
                 .method(INVOKEVIRTUAL, "java/lang/Integer", "intValue", "()I")
                 ._var(ISTORE, callerSalt)
-
                 .label(doneLookup)
-                .field(GETSTATIC, clazz.name(), classValues.name(), classValues.desc())
                 ._var(ALOAD, objLocal)
                 .type(CHECKCAST, "java/lang/Class")
                 .method(INVOKEVIRTUAL, "java/lang/Class", "getName", "()Ljava/lang/String;")
                 .method(INVOKESTATIC, clazz.name(), hasher.name(), hasher.desc())
-                .method(INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;")
-                .method(INVOKEINTERFACE, "java/util/Map", "get", "(Ljava/lang/Object;)Ljava/lang/Object;")
-                .type(CHECKCAST, "java/lang/Integer")
-                .method(INVOKEVIRTUAL, "java/lang/Integer", "intValue", "()I")
-
-                ._var(ILOAD, nLocal)
+                .dup2()
+                ._var(LSTORE, nameHashLocal)
+                ._var(LLOAD, keyALocal)
+                .lxor()
+                ._long(mixerSeed)
+                .lxor()
+                .method(INVOKESTATIC, clazz.name(), mixer.name(), mixer.desc())
+                ._var(ILOAD, keyBLocal)
                 .ixor()
                 ._var(ILOAD, callerSalt)
                 .ixor()
-                ._var(ISTORE, hash)
-
-                .label(new LabelNode())
+                ._var(ISTORE, resLocal)
                 .field(GETSTATIC, clazz.name(), initializedValues.name(), initializedValues.desc())
-                ._var(ALOAD, objLocal)
-                .type(CHECKCAST, "java/lang/Class")
-                .method(INVOKEVIRTUAL, "java/lang/Class", "getName", "()Ljava/lang/String;")
-                .method(INVOKESTATIC, clazz.name(), hasher.name(), hasher.desc())
+                ._var(LLOAD, nameHashLocal)
                 .method(INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;")
-                ._var(ILOAD, hash)
+                ._var(ILOAD, resLocal)
                 .method(INVOKESTATIC, "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;")
-                .method(INVOKEINTERFACE, "java/util/Map", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+                .method(INVOKEINTERFACE, "java/util/Map", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", true)
                 .pop()
-
-                .label(new LabelNode())
-                ._var(ILOAD, hash)
+                ._var(ILOAD, resLocal)
                 ._ireturn();
 
         return method;
     }
 
-    private JMethod createRetrieverMethod(Context context, JField classValues, JField initializedValues, JMethod hasher) {
-        var desc = "(Ljava/lang/Object;I)I";
-        var method = clazz.createMethod(PUBLIC_STATIC, context.dictionary().newMethodName(clazz, desc), desc);
+    private long customHash(String s) {
+        long h = hashOffset;
+        for (int i = 0; i < s.length(); i++) {
+            h ^= s.charAt(i);
+            h *= hashPrime;
+        }
+        return h;
+    }
 
-        var objLocal = method.allocVar();
-        var nLocal = method.allocVar(Type.INT_TYPE);
+    private JMethod generateMixer(Context context) {
+        var desc = "(J)I";
+        var method = clazz.createMethod(PRIVATE_STATIC, context.dictionary().newMethodName(clazz, desc), desc);
+        var zVar = method.allocVar(Type.LONG_TYPE);
 
-        
-        var body = new InsnBuilder(method.insns());
-        body.add(new LabelNode())
-                .field(GETSTATIC, clazz.name(), classValues.name(), classValues.desc())
-                ._var(ALOAD, objLocal)
-                .type(CHECKCAST, "java/lang/Class")
-                .method(INVOKEVIRTUAL, "java/lang/Class", "getName", "()Ljava/lang/String;")
-                .method(INVOKESTATIC, clazz.name(), hasher.name(), hasher.desc())
-                .method(INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;")
-                .method(INVOKEINTERFACE, "java/util/Map", "get", "(Ljava/lang/Object;)Ljava/lang/Object;")
-                .type(CHECKCAST, "java/lang/Integer")
-                .method(INVOKEVIRTUAL, "java/lang/Integer", "intValue", "()I")
-                ._var(ILOAD, nLocal)
-                .ixor()
-                .dup()
-                .method(INVOKESTATIC, "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;")
-                ._var(ALOAD, objLocal)
-                .type(CHECKCAST, "java/lang/Class")
-                .method(INVOKEVIRTUAL, "java/lang/Class", "getName", "()Ljava/lang/String;")
-                .method(INVOKESTATIC, clazz.name(), hasher.name(), hasher.desc())
-                .method(INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;")
-                .swap()
-                .field(GETSTATIC, clazz.name(), initializedValues.name(), initializedValues.desc())
-                .dup_x2()
-                .pop()
-                .method(INVOKEINTERFACE, "java/util/Map", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
-                .pop()
+        var b = new InsnBuilder(method.insns())
+                .label(new LabelNode());
+        arxMix.emitMix64InPlace(b, zVar);
+        b._var(LLOAD, zVar)
+                .dup2()
+                ._int(32)
+                .lushr()
+                .lxor()
+                .l2i()
                 ._ireturn();
 
         return method;
-    }
-
-    private JMethod addClassValueInit(Context context, JClass clazz, JField classValues) {
-        var rng = context.random("saltDispatcher");
-        var salted = context.classes().stream().filter(JClass::hasSalt).toList();
-        var method = clazz.createMethod(PRIVATE_STATIC, context.dictionary().newMethodName(clazz, "()V"), "()V");
-        var rootBody = new InsnBuilder(method.insns());
-        final int chunkSize = 500;
-
-        for (int start = 0; start < salted.size(); start += chunkSize) {
-            int end = Math.min(start + chunkSize, salted.size());
-            var chunkMethod = clazz.createMethod(PRIVATE_STATIC, context.dictionary().newMethodName(clazz, "()V"), "()V");
-            var body = new InsnBuilder(chunkMethod.insns());
-            body.add(new LabelNode())
-                    .field(GETSTATIC, clazz.name(), classValues.name(), classValues.desc());
-
-            for (int i = start; i < end; i++) {
-                var c = salted.get(i);
-                var fakeNum = rng.nextInt();
-                int num;
-                if (c.hasFirstInitializerClass() && c.getFirstInitializerClass().hasSalt()) {
-                    var initializerClass = c.getFirstInitializerClass();
-                    num = c.salt().value() ^ fakeNum ^ initializerClass.salt().value();
-                } else {
-                    num = c.salt().value() ^ fakeNum;
-                }
-
-                var str = c.name().replace('/', '.');
-                body.dup()
-                        ._long(hash(str)).method(INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;")
-                        ._int(num).method(INVOKESTATIC, "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;")
-                        .method(INVOKEINTERFACE, "java/util/Map", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
-                        .pop();
-
-                fakeValues.put(c, fakeNum);
-            }
-
-            body.pop()._return();
-            rootBody.method(INVOKESTATIC, clazz.name(), chunkMethod.name(), chunkMethod.desc());
-        }
-
-        rootBody._return();
-        return method;
-    }
-
-    public void setIndyField(JClass indyClass) {
-        this.indyClass = indyClass;
-        if(clazz == null)
-            return;
-
-        var clinit = clazz.findOrCreateClinit();
-        var builder = new InsnBuilder();
-        if(indyClass != null) {
-            builder.label(new LabelNode())
-                    ._const(indyClass.type())
-                    .field(PUTSTATIC, clazz.name(), indyDispatcherClassField.name(), indyDispatcherClassField.desc());
-        }
-
-        var last = clinit.insns().getLast();
-        if (last != null) {
-            clinit.insns().insertBefore(last, builder.result());
-        } else {
-            clinit.insns().add(builder.result());
-        }
     }
 
     private JMethod generateHasher(Context context) {
         var desc = "(Ljava/lang/String;)J";
         var method = clazz.createMethod(PRIVATE_STATIC, context.dictionary().newMethodName(clazz, desc), desc);
-        
+
         var strVar = method.allocVar();
         var hashVar = method.allocVar(Type.LONG_TYPE);
         var iVar = method.allocVar(Type.INT_TYPE);
 
-        
         var loopLabel = new LabelNode();
         var endLabel = new LabelNode();
 
-        var body = new InsnBuilder(method.insns());
-        body.label(new LabelNode())
-                ._long(0xcbf29ce484222325L)
-                ._var(LSTORE, hashVar)
-
+        new InsnBuilder(method.insns())
                 .label(new LabelNode())
+                ._long(hashOffset)
+                ._var(LSTORE, hashVar)
                 ._int(0)
                 ._var(ISTORE, iVar)
-
                 .label(loopLabel)
                 ._var(ILOAD, iVar)
                 ._var(ALOAD, strVar)
                 .method(INVOKEVIRTUAL, "java/lang/String", "length", "()I")
                 .jump(IF_ICMPGE, endLabel)
-
-                .label(new LabelNode())
                 ._var(LLOAD, hashVar)
                 ._var(ALOAD, strVar)
                 ._var(ILOAD, iVar)
                 .method(INVOKEVIRTUAL, "java/lang/String", "charAt", "(I)C")
                 .i2l()
                 .lxor()
-                ._var(LSTORE, hashVar)
-
-                .label(new LabelNode())
-                ._var(LLOAD, hashVar)
-                ._const(0x100000001b3L)
+                ._long(hashPrime)
                 .lmul()
                 ._var(LSTORE, hashVar)
-
-                .label(new LabelNode())
                 .iinc(iVar, 1)
                 ._goto(loopLabel)
-
                 .label(endLabel)
                 ._var(LLOAD, hashVar)
                 ._lreturn();
@@ -325,16 +308,31 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
         return method;
     }
 
-    
-    
-    public static long hash(String s) {
-        var hash = 0xcbf29ce484222325L;
+    public void setIndyField(JClass indyClass) {
+        if (clazz == null || indyClass == null)
+            return;
 
-        for(int i = 0; i < s.length(); i++) {
-            hash ^= s.charAt(i);
-            hash *= 0x100000001b3L;
+        var clinit = clazz.findOrCreateClinit();
+        var builder = new InsnBuilder()
+                .label(new LabelNode())
+                ._const(indyClass.type())
+                .field(PUTSTATIC, clazz.name(), indyDispatcherClassField.name(), indyDispatcherClassField.desc());
+
+        AbstractInsnNode ret = null;
+        for (var insn : clinit.insns()) {
+            if (insn.getOpcode() == RETURN) {
+                ret = insn;
+                break;
+            }
         }
+        if (ret != null) {
+            clinit.insns().insertBefore(ret, builder.result());
+        } else {
+            clinit.insns().add(builder.result());
+        }
+    }
 
-        return hash;
+    public static long hash(String s) {
+        return MathPermutations.fnv1a64(s);
     }
 }

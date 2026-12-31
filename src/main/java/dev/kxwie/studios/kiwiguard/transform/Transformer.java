@@ -122,4 +122,16 @@ public abstract class Transformer implements Opcodes {
         if(method.isNative()) return true;
         return method.name().equals("main") && method.desc().equals("([Ljava/lang/String;)V");
     }
+
+    protected boolean cantObfuscateBody(JClass node, JMethod method, boolean allowInit, boolean allowClinit) {
+        if (node.isModule() || node.isAnnotation()) return true;
+        if (method.isAbstract() || method.isNative() || method.insns().size() == 0) return true;
+        if (method.name().equals("<clinit>") && !allowClinit) return true;
+        if (method.name().equals("<init>") && !allowInit) return true;
+        if (node.isEnum()) {
+            if (method.name().equals("values") && method.desc().equals("()[L" + node.name() + ";")) return true;
+            if (method.name().equals("valueOf") && method.desc().equals("(Ljava/lang/String;)L" + node.name() + ";")) return true;
+        }
+        return false;
+    }
 }

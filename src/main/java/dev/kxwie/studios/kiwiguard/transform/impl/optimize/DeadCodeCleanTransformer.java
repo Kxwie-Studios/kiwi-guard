@@ -16,7 +16,7 @@ public class DeadCodeCleanTransformer extends Transformer {
 
     @Override
     public void transform(Context context) {
-        for(var clazz : context.classes()) {
+        for(var clazz : context.transformTargets()) {
             if(Exclusions.CLEAN_DEAD_CODE.excluded(clazz))
                 continue;
 

@@ -27,7 +27,9 @@ public class NumberObfuscationTransformer extends Transformer {
     public void transform(Context context) {
         var rng = rng(context);
 
-        for (var clazz : context.classes()) {
+        for (var clazz : context.transformTargets()) {
+            if (clazz.isModule())
+                continue;
             if (Exclusions.NUMBER_OBFUSCATE.excluded(clazz))
                 continue;
 
@@ -35,7 +37,7 @@ public class NumberObfuscationTransformer extends Transformer {
                 if (Exclusions.NUMBER_OBFUSCATE.excluded(method))
                     continue;
 
-                if (method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR))
+                if (method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR, Property.IGNORE_MBA))
                     continue;
 
                 if (method.insns().size() == 0)

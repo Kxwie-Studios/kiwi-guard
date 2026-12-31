@@ -21,13 +21,16 @@ public enum Exclusions {
     METHOD_SALTING("methodSalting", true, false, true),
     CLASS_SALTING("classSalting", true, false, true),
     PARAMETER_OBFUSCATE("methodParameterObfuscate", true, false, true),
+    METHOD_MERGE("methodMerge", true, false, true),
 
     REFERENCE_OBFUSCATE("referenceObfuscate", true, false, true),
     FIX_CONSTANTS("fixConstants", true, true, false),
+    STATIC_ARRAY_SHIELD("staticArrayShield", true, true, true),
     INTEGER_ENCRYPTION("integerEncrypt", true, false, true),
     NUMBER_OBFUSCATE("obfuscateNumbers", true, false, true),
     ARITHMETIC_OBFUSCATE("obfuscateArithmetic", true, false, true),
     STRING_ENCRYPTION("stringEncrypt", true, false, true, "encryptStrings"),
+    VIRTUALIZE("virtualize", true, false, true),
 
     SWITCH_OBFUSCATE("obfuscateSwitches", true, false, true),
     FLOW_FLATTEN("controlFlowFlatten", true, false, true),

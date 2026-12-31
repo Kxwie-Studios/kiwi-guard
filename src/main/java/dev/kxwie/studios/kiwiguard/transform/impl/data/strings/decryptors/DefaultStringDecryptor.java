@@ -22,18 +22,29 @@ import java.util.Random;
 public class DefaultStringDecryptor implements IStringDecryptor {
     private String decryptorName;
     private final Random rng;
+    private final boolean ephemeral;
     private final int[] keys;
     private final int idxXor, traceXor;
 
     public DefaultStringDecryptor() {
-        this(random);
+        this(random, true);
     }
 
     public DefaultStringDecryptor(Random rng) {
+        this(rng, true);
+    }
+
+    public DefaultStringDecryptor(Random rng, boolean ephemeral) {
         this.rng = rng;
+        this.ephemeral = ephemeral;
         this.keys = CryptUtils.generateKeys(rng, 32, 255);
         this.idxXor = rng.nextInt();
         this.traceXor = rng.nextInt();
+    }
+
+    @Override
+    public boolean needsCacheField() {
+        return !ephemeral;
     }
 
     @Override
@@ -62,23 +73,23 @@ public class DefaultStringDecryptor implements IStringDecryptor {
                 ._var(ILOAD, idxValVar)
                 .add(context.properties().add(ASMUtils.pushInt(idxXor), Property.IGNORE_INTEGER))
                 .ixor()
-                ._var(ISTORE, idxVar)
+                ._var(ISTORE, idxVar);
 
-                .label(new LabelNode())
-                .field(GETSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;")
-                ._var(ILOAD, idxVar)
-                .aaload()
-                ._var(ASTORE, cachedVar)
+        if (!ephemeral && cacheName != null) {
+            builder.label(new LabelNode())
+                    .field(GETSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;")
+                    ._var(ILOAD, idxVar)
+                    .aaload()
+                    ._var(ASTORE, cachedVar)
+                    ._var(ALOAD, cachedVar)
+                    .jump(IFNULL, cacheMiss)
+                    ._var(ALOAD, cachedVar)
+                    .type(CHECKCAST, "java/lang/String")
+                    ._areturn()
+                    .label(cacheMiss);
+        }
 
-                ._var(ALOAD, cachedVar)
-                .jump(IFNULL, cacheMiss)
-
-                ._var(ALOAD, cachedVar)
-                .type(CHECKCAST, "java/lang/String")
-                ._areturn()
-
-                .label(cacheMiss)
-                .field(GETSTATIC, clazz.name(), fieldName, "[Ljava/lang/String;")
+        builder.field(GETSTATIC, clazz.name(), fieldName, "[Ljava/lang/String;")
                 ._var(ILOAD, idxVar)
                 .aaload()
                 .method(INVOKEVIRTUAL, "java/lang/String", "toCharArray", "()[C")
@@ -168,16 +179,38 @@ public class DefaultStringDecryptor implements IStringDecryptor {
                 .type(NEW, "java/lang/String")
                 .dup()
                 ._var(ALOAD, charArrVar)
-                .method(INVOKESPECIAL, "java/lang/String", "<init>", "([C)V")
-                .method(INVOKEVIRTUAL, "java/lang/String", "intern", "()Ljava/lang/String;")
-                ._var(ASTORE, resultVar)
+                .method(INVOKESPECIAL, "java/lang/String", "<init>", "([C)V");
 
-                .field(GETSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;")
-                ._var(ILOAD, idxVar)
-                ._var(ALOAD, resultVar)
-                .aastore()
+        if (!ephemeral && cacheName != null) {
+            builder.method(INVOKEVIRTUAL, "java/lang/String", "intern", "()Ljava/lang/String;")
+                    ._var(ASTORE, resultVar)
+                    .field(GETSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;")
+                    ._var(ILOAD, idxVar)
+                    ._var(ALOAD, resultVar)
+                    .aastore();
+        } else {
+            var zeroLoop = new LabelNode();
+            var afterZero = new LabelNode();
+            builder._var(ASTORE, resultVar)
+                    ._int(0)
+                    ._var(ISTORE, iVar)
+                    ._var(ALOAD, charArrVar)
+                    .arraylength()
+                    .jump(IFLE, afterZero)
+                    .label(zeroLoop)
+                    ._var(ALOAD, charArrVar)
+                    ._var(ILOAD, iVar)
+                    ._int(0)
+                    .castore()
+                    .iinc(iVar, 1)
+                    ._var(ILOAD, iVar)
+                    ._var(ALOAD, charArrVar)
+                    .arraylength()
+                    .jump(IF_ICMPLT, zeroLoop)
+                    .label(afterZero);
+        }
 
-                ._var(ALOAD, resultVar)
+        builder._var(ALOAD, resultVar)
                 ._areturn();
 
         method.insns().add(builder.result());

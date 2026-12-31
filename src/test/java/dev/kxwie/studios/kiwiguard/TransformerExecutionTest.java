@@ -276,7 +276,6 @@ class TransformerExecutionTest {
 
         Path outputJar = tempDir.resolve("out_salt.jar");
         var stringEncrypt = new StringEncryptTransformer();
-        // Exercise empty string encryption (minLength = 0)
         stringEncrypt.settings().stream()
                 .filter(s -> s.key().equals("minLength"))
                 .findFirst()
@@ -360,7 +359,6 @@ class TransformerExecutionTest {
 
         ObfuscatorTestHarness.verifyJarBytecode(outputJar);
 
-        // Verify MANIFEST.MF is first entry and readable by JarInputStream.getManifest(), with remapped Main-Class
         String remappedMain;
         try (var jis = new JarInputStream(Files.newInputStream(outputJar))) {
             assertNotNull(jis.getManifest(), "MANIFEST.MF must be readable via JarInputStream.getManifest()");
@@ -369,7 +367,6 @@ class TransformerExecutionTest {
             assertNotEquals("fixture.Entry", remappedMain);
         }
 
-        // Verify signature file was stripped and fabric.mod.json was remapped cleanly
         var entries = ObfuscatorTestHarness.readJarEntries(outputJar);
         assertFalse(entries.containsKey("META-INF/DUMMY.SF"), "Stale JAR signature files must be removed");
         assertTrue(entries.containsKey("fabric.mod.json"));
@@ -402,7 +399,6 @@ class TransformerExecutionTest {
         Path inputJar = ObfuscatorTestHarness.compileToJar(tempDir, "in_full.jar", fixtureSources(), fixtureResources());
         String baseline = (String) ObfuscatorTestHarness.invokeStatic(inputJar, "fixture.Entry", "runAll");
 
-        // Run 3 times consecutively in the same JVM to verify random decryptor/initializer choices and zero static state leak.
         for (int run = 0; run < 3; run++) {
             Path outputJar = tempDir.resolve("out_full_" + run + ".jar");
             Context.resetGlobalState();
@@ -516,7 +512,6 @@ class TransformerExecutionTest {
 
     @Test
     void java8InterfaceStringEncryptionUsesPublicStaticDecryptor() throws Exception {
-        // Synthesize a V1_8 interface with a static method returning a String constant.
         var cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
         cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT,
                 "fixture/J8Itf", null, "java/lang/Object", null);
@@ -565,7 +560,6 @@ class TransformerExecutionTest {
                 .out(outputJar.toString())
                 .initialize();
 
-        // Force zero salt on totalLen to verify ControlFlowFlatteningTransformer does not infinite-loop.
         var bigClass = ctx.forName("fixture/BigStrings");
         var totalLen = bigClass.findMethod("totalLen", "()I").orElseThrow();
         int saltSlot = totalLen.allocVar(org.objectweb.asm.Type.INT_TYPE);

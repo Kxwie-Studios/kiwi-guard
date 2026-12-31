@@ -34,11 +34,16 @@
       "widenAccess": true
     },
     "localNames": {
-      "enabled": true
+      "enabled": true,
+      "multiplexSlots": true
     },
     "lineNumbers": {
       "enabled": true,
       "remove": true
+    },
+    "methodMerge": {
+      "enabled": true,
+      "packErased": true
     },
     "methodSalting": {
       "enabled": true
@@ -53,8 +58,13 @@
     "fixConstants": {
       "enabled": true
     },
-    "integerEncrypt": {
+    "staticArrayShield": {
       "enabled": true
+    },
+    "integerEncrypt": {
+      "enabled": true,
+      "encryptSmallInts": false,
+      "inlineSynthesis": true
     },
     "obfuscateNumbers": {
       "enabled": true,
@@ -67,39 +77,53 @@
       "translateConcat": true,
       "minLength": 2,
       "mode": "mixed",
-      "useCondy": true
+      "useCondy": true,
+      "ephemeralStrings": true
+    },
+    "referenceObfuscate": {
+      "enabled": true,
+      "autoTargetInternal": false
+    },
+    "virtualize": {
+      "enabled": false,
+      "classRegex": ".*",
+      "methodRegex": ".*",
+      "annotationsOnly": false,
+      "maxMethods": 64,
+      "minInsns": 12
+    },
+    "bogusJumps": {
+      "enabled": true,
+      "density": 8
     },
     "obfuscateArithmetic": {
       "enabled": true,
       "density": 2,
       "longs": true,
       "nested": true,
-      "iinc": true
+      "iinc": true,
+      "quadratic": true,
+      "threeVar": true,
+      "extendedOps": true
     },
     "obfuscateSwitches": {
       "enabled": true,
-      "decoys": 2
+      "decoys": 3
     },
     "controlFlowFlatten": {
       "enabled": true,
-      "useSalt": true
+      "useSalt": true,
+      "decoys": 6
     },
     "controlFlowShuffle": {
       "enabled": true
     },
-    "bogusJumps": {
-      "enabled": true,
-      "density": 8
-    },
     "exceptionFlow": {
-      "enabled": true
+      "enabled": true,
+      "maxTransitions": 5
     },
     "cleanDeadCode": {
       "enabled": true
-    },
-    "referenceObfuscate": {
-      "enabled": true,
-      "autoTargetInternal": false
     },
     "stripMetadata": {
       "enabled": true,

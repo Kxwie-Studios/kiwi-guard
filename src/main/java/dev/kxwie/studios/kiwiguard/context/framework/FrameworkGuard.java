@@ -506,11 +506,14 @@ public final class FrameworkGuard {
         Exclusions.METHOD_SALTING.addClass(pattern);
         Exclusions.CLASS_SALTING.addClass(pattern);
         Exclusions.PARAMETER_OBFUSCATE.addClass(pattern);
+        Exclusions.METHOD_MERGE.addClass(pattern);
         Exclusions.FIX_CONSTANTS.addClass(pattern);
+        Exclusions.STATIC_ARRAY_SHIELD.addClass(pattern);
         Exclusions.INTEGER_ENCRYPTION.addClass(pattern);
         Exclusions.NUMBER_OBFUSCATE.addClass(pattern);
         Exclusions.ARITHMETIC_OBFUSCATE.addClass(pattern);
         Exclusions.STRING_ENCRYPTION.addClass(pattern);
+        Exclusions.VIRTUALIZE.addClass(pattern);
         Exclusions.SWITCH_OBFUSCATE.addClass(pattern);
         Exclusions.REFERENCE_OBFUSCATE.addClass(pattern);
         Exclusions.FLOW_FLATTEN.addClass(pattern);
@@ -526,6 +529,7 @@ public final class FrameworkGuard {
         Exclusions.RENAME_METHOD.addMethod(fullMethodPattern);
         Exclusions.METHOD_SALTING.addMethod(fullMethodPattern);
         Exclusions.PARAMETER_OBFUSCATE.addMethod(fullMethodPattern);
+        Exclusions.METHOD_MERGE.addMethod(fullMethodPattern);
         Exclusions.STRIP_METADATA.addMethod(fullMethodPattern);
     }
 

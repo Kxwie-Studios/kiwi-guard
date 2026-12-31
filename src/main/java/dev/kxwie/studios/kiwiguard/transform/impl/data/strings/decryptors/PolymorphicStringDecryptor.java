@@ -27,6 +27,7 @@ import java.util.function.Supplier;
 public class PolymorphicStringDecryptor implements IStringDecryptor {
     private String name;
     private final Random rng;
+    private final boolean ephemeral;
     private final int idxXor, traceXor;
     private final IntPolymorphStack stack;
     private final List<Arg> args = new ArrayList<>(List.of(
@@ -35,11 +36,16 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
     private final Map<Arg, String> argTypes = new EnumMap<>(Arg.class);
 
     public PolymorphicStringDecryptor() {
-        this(random);
+        this(random, true);
     }
 
     public PolymorphicStringDecryptor(Random rng) {
+        this(rng, true);
+    }
+
+    public PolymorphicStringDecryptor(Random rng, boolean ephemeral) {
         this.rng = rng;
+        this.ephemeral = ephemeral;
         this.idxXor = rng.nextInt(Character.MAX_VALUE);
         this.traceXor = rng.nextInt(Short.MAX_VALUE);
 
@@ -59,6 +65,11 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
             argTypes.put(arg, arg.randomType(rng));
         }
         Collections.shuffle(args, rng);
+    }
+
+    @Override
+    public boolean needsCacheField() {
+        return !ephemeral;
     }
 
     @Override
@@ -96,23 +107,23 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
                 ._var(ILOAD, idxValVar)
                 .add(context.properties().add(ASMUtils.pushInt(idxXor), Property.IGNORE_INTEGER))
                 .ixor()
-                ._var(ISTORE, idxVar)
+                ._var(ISTORE, idxVar);
 
-                .label(new LabelNode())
-                .field(GETSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;")
-                ._var(ILOAD, idxVar)
-                .aaload()
-                ._var(ASTORE, cachedVar)
+        if (!ephemeral && cacheName != null) {
+            body.label(new LabelNode())
+                    .field(GETSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;")
+                    ._var(ILOAD, idxVar)
+                    .aaload()
+                    ._var(ASTORE, cachedVar)
+                    ._var(ALOAD, cachedVar)
+                    .jump(IFNULL, cacheMiss)
+                    ._var(ALOAD, cachedVar)
+                    .type(CHECKCAST, "java/lang/String")
+                    ._areturn()
+                    .label(cacheMiss);
+        }
 
-                ._var(ALOAD, cachedVar)
-                .jump(IFNULL, cacheMiss)
-
-                ._var(ALOAD, cachedVar)
-                .type(CHECKCAST, "java/lang/String")
-                ._areturn()
-
-                .label(cacheMiss)
-                .field(GETSTATIC, clazz.name(), fieldName, "[Ljava/lang/String;")
+        body.field(GETSTATIC, clazz.name(), fieldName, "[Ljava/lang/String;")
                 ._var(ILOAD, idxVar)
                 .aaload()
                 .method(INVOKEVIRTUAL, "java/lang/String", "toCharArray", "()[C")
@@ -182,16 +193,38 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
                 .type(NEW, "java/lang/String")
                 .dup()
                 ._var(ALOAD, charArrVar)
-                .method(INVOKESPECIAL, "java/lang/String", "<init>", "([C)V")
-                .method(INVOKEVIRTUAL, "java/lang/String", "intern", "()Ljava/lang/String;")
-                ._var(ASTORE, resultVar)
+                .method(INVOKESPECIAL, "java/lang/String", "<init>", "([C)V");
 
-                .field(GETSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;")
-                ._var(ILOAD, idxVar)
-                ._var(ALOAD, resultVar)
-                .aastore()
+        if (!ephemeral && cacheName != null) {
+            body.method(INVOKEVIRTUAL, "java/lang/String", "intern", "()Ljava/lang/String;")
+                    ._var(ASTORE, resultVar)
+                    .field(GETSTATIC, clazz.name(), cacheName, "[Ljava/lang/Object;")
+                    ._var(ILOAD, idxVar)
+                    ._var(ALOAD, resultVar)
+                    .aastore();
+        } else {
+            var zeroLoop = new LabelNode();
+            var afterZero = new LabelNode();
+            body._var(ASTORE, resultVar)
+                    ._int(0)
+                    ._var(ISTORE, iVar)
+                    ._var(ALOAD, charArrVar)
+                    .arraylength()
+                    .jump(IFLE, afterZero)
+                    .label(zeroLoop)
+                    ._var(ALOAD, charArrVar)
+                    ._var(ILOAD, iVar)
+                    ._int(0)
+                    .castore()
+                    .iinc(iVar, 1)
+                    ._var(ILOAD, iVar)
+                    ._var(ALOAD, charArrVar)
+                    .arraylength()
+                    .jump(IF_ICMPLT, zeroLoop)
+                    .label(afterZero);
+        }
 
-                ._var(ALOAD, resultVar)
+        body._var(ALOAD, resultVar)
                 ._areturn();
 
         method.properties().add(Property.STRING_DECRYPTOR);

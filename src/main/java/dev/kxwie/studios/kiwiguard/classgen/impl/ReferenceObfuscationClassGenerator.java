@@ -57,6 +57,8 @@ public class ReferenceObfuscationClassGenerator implements IClassGen {
     @Override
     public JClass create(Context context) {
         var clazz = context.createClass("java/lang/Object", ACC_PUBLIC | ACC_SUPER);
+        clazz.properties().add(dev.kxwie.studios.kiwiguard.property.Property.SYNTHETIC_HELPER);
+        clazz.properties().add(dev.kxwie.studios.kiwiguard.property.Property.IGNORE_VIRTUALIZE);
         var refFieldName = context.dictionary().newFieldName(clazz, "[Ljava/lang/String;");
         refField = clazz.createField(ACC_STATIC, refFieldName, "[Ljava/lang/String;");
 
@@ -376,6 +378,7 @@ public class ReferenceObfuscationClassGenerator implements IClassGen {
         
         var virtualLabel = new LabelNode();
         var staticLabel = new LabelNode();
+        var specialLabel = new LabelNode();
         var virtualFieldLabel = new LabelNode();
         var virtualGetter = new LabelNode();
         var staticGetter = new LabelNode();
@@ -383,16 +386,20 @@ public class ReferenceObfuscationClassGenerator implements IClassGen {
         var dflt = new LabelNode();
         var exit = new LabelNode();
 
+        var switchMap = new java.util.HashMap<Integer, LabelNode>();
+        switchMap.put((int) chars[0], virtualLabel);
+        switchMap.put((int) chars[1], staticLabel);
+        switchMap.put((int) chars[2], virtualFieldLabel);
+        switchMap.put((int) chars[3], staticFieldLabel);
+        switchMap.put((int) chars[4], virtualFieldLabel);
+        switchMap.put((int) chars[5], staticFieldLabel);
+        if (chars.length > 6) {
+            switchMap.put((int) chars[6], specialLabel);
+        }
+
         builder
                 ._var(ILOAD, typeVar)
-                .lookupswitch(SwitchUtils.createLookup(dflt, Map.of(
-                        (int) chars[0], virtualLabel,
-                        (int) chars[1], staticLabel,
-                        (int) chars[2], virtualFieldLabel,
-                        (int) chars[3], staticFieldLabel,
-                        (int) chars[4], virtualFieldLabel,
-                        (int) chars[5], staticFieldLabel
-                )))
+                .lookupswitch(SwitchUtils.createLookup(dflt, switchMap))
                 .label(virtualLabel)
                 ._var(ALOAD, lookup)
                 ._var(ALOAD, classVar)
@@ -411,6 +418,17 @@ public class ReferenceObfuscationClassGenerator implements IClassGen {
                 ._var(ASTORE, handle)
                 ._goto(exit)
 
+                .label(specialLabel)
+                ._var(ALOAD, lookup)
+                ._var(ALOAD, classVar)
+                ._var(ALOAD, nameVar)
+                ._var(ALOAD, targetType)
+                ._var(ALOAD, lookup)
+                .method(INVOKEVIRTUAL, "java/lang/invoke/MethodHandles$Lookup", "lookupClass", "()Ljava/lang/Class;")
+                .method(INVOKEVIRTUAL, "java/lang/invoke/MethodHandles$Lookup", "findSpecial", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;")
+                ._var(ASTORE, handle)
+                ._goto(exit)
+
                 .label(virtualFieldLabel)
                 ._var(ALOAD, lookup)
                 ._var(ALOAD, classVar)
@@ -418,7 +436,7 @@ public class ReferenceObfuscationClassGenerator implements IClassGen {
                 ._var(ALOAD, targetType)
                 .method(INVOKEVIRTUAL, "java/lang/invoke/MethodType", "returnType", "()Ljava/lang/Class;")
                 ._var(ILOAD, typeVar)
-                ._const(chars[2])
+                ._int(chars[2])
                 .jump(IF_ICMPEQ, virtualGetter)
 
                 .method(INVOKEVIRTUAL, "java/lang/invoke/MethodHandles$Lookup", "findSetter", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;")
@@ -437,7 +455,7 @@ public class ReferenceObfuscationClassGenerator implements IClassGen {
                 ._var(ALOAD, targetType)
                 .method(INVOKEVIRTUAL, "java/lang/invoke/MethodType", "returnType", "()Ljava/lang/Class;")
                 ._var(ILOAD, typeVar)
-                ._const(chars[3])
+                ._int(chars[3])
                 .jump(IF_ICMPEQ, staticGetter)
 
                 .method(INVOKEVIRTUAL, "java/lang/invoke/MethodHandles$Lookup", "findStaticSetter", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;")

@@ -1,5 +1,27 @@
 # Changelog
 
+## v3.0.0
+
+### Added
+- **Register-Based Bytecode Virtualizer (`virtualize`, `@KiwiVirtualize`)**: compiles eligible methods into per-build randomized 16-bit opcodes routed through a 2-tier bucket dispatcher (`tableswitch` over 4 inner `lookupswitch` tables with 8 decoy trap opcodes), distinct MBA/blinded handler blocks per ALU alias, 3 fused superinstructions (`IADD+IXOR`, `IMUL+IADD`, `IXOR+IADD`), encoded-domain rolling-key `long[]` registers (`pVar ^ mVar`), live `StackWalker` caller-identity binding on the method token, and dynamic `MethodHandle` dispatch. The generated VM runtime itself is obfuscated by the MBA and control-flow flattening passes.
+- **2-Share Static Array Shield (`staticArrayShield`)**: detects read-only non-escaping `static final int[]` and `byte[]` tables in `<clinit>`, deletes the plaintext array fields from the class, and replaces element reads (`IALOAD`/`BALOAD`, including enhanced for-loop cached locals) with two independently permuted backing arrays masked by a per-build randomized `ArxMix64` mixer and live `StackWalker` caller binding on non-virtualized call sites.
+- **Polymorphic Ephemeral `StackWalker`-Bound Strings (`InlineEphemeralStringDecryptor`)**: decrypts per-callsite outside-in interleaved string blobs across 3 polymorphic cipher families (XOR stream, rolling add/sub with ciphertext feedback, and 16-bit rotate-XOR with ciphertext feedback) keyed by per-build randomized `StackFrameProbeClassGenerator` hashes and `ArxMix64`, zeroes both input and output `char[]` buffers before returning, and disables `.intern()` and global `Object[]` caches by default (`ephemeralStrings = true`).
+- **Asymmetric Disguised-Twin Opaque Predicates (`BogusJumpTransformer`)**: replaces textbook MBA and symmetric `P(x) != P(x ^ d)` checks with 4 degree-3 Rivest disguised-twin polynomial invariants (`P(x)` in Horner form vs pre-expanded blinded `Q(x) = P(x + d)`).
+- **Live Stackless Trap Dispatch (`exceptionFlow`)**: generates a stackless custom `RuntimeException` carrying an encrypted token and rewrites selected transitions into overlapping `try` ranges caught by a shared `catch` dispatcher.
+- **Method Merging (`methodMerge`) & Local-Slot Multiplexing (`localNames.multiplexSlots`)**: merges eligible `private static` helpers (both exact-signature and erased packed signatures) behind an encrypted `LOOKUPSWITCH` selector and reuses non-overlapping single-word local slots across disjoint types.
+- **`--preset=max` CLI Preset**: enables the full 25-pass stack including `virtualize`, `staticArrayShield`, `methodMerge`, `exceptionFlow`, density-1 nonlinear MBA, small-int encryption, and auto-targeted internal `invokedynamic` references.
+
+### Changed
+- **Rolling-Key Control Flow Flattening (`controlFlowFlatten`)**: normalizes local types, splits mixed-kind primitive slots, spills cross-block stack values, rewrites conditional, fallthrough, `GOTO`, and switch edges into rolling-key nonlinear state transitions, and adds 4-10 state-mutating decoy cases.
+- **Nonlinear MBA (`obfuscateArithmetic`)**: adds invertible 32-bit and 64-bit quadratic permutation polynomials, 3-variable live-local MBA identities, and coverage for `IMUL`, `ISHL`, `ISHR`, `IUSHR`, `INEG`, `IF_ICMPEQ`, and `IF_ICMPNE`.
+- **Two-Variable Opaque Predicates & Decoy Switches**: upgrades `bogusJumps` to two-variable live-local ARX/bijection invariants with state-mutating fake loops and upgrades `obfuscateSwitches` decoys to state-mutating re-dispatch paths.
+- **Decentralized Class Salts & Inline Int Synthesis**: replaces the central `HashMap<Long, Integer>` salt table in `SaltDispatcherClassGenerator` with nonlinear FNV/SplitMix derivations plus quadratic-masked class keys, and adds optional `ICONST_M1..5` encryption (`encryptSmallInts`) and inline quadratic constant synthesis in `integerEncrypt`.
+- **Pipeline Scope & Ordering**: promotes generated helper classes (`Context.transformTargets()`) into the main obfuscation passes, moves `referenceObfuscate` before MBA/flow/virtualization (with private same-class `findSpecial` support), and widens body obfuscation (`cantObfuscateBody`) to cover `main(String[])`, `$` lambdas, post-`super()` `<init>`, and `<clinit>`.
+
+### Fixed
+- Encrypted packed string content in `DefaultStringInitializer` instead of storing concatenated substrings in plaintext, and moved AES key/IV unmasking in `AESStringInitializer` into a dedicated helper method.
+- Replaced invalid `Character` `LDC` operands in `ReferenceObfuscationClassGenerator` with integer pushes so frame analysis and downstream obfuscation passes process the indy bootstrap class cleanly.
+
 ## v2.6.0
 
 ### Added

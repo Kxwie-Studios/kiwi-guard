@@ -409,6 +409,9 @@ public class Context {
 
     public void addArtificial(JClass clazz) {
         artificials.put(clazz.name(), clazz);
+        if (clazz.superName() != null && hasClass(clazz.superName())) {
+            hierarchy.build(clazz);
+        }
     }
 
     public void addLibrary(JClass clazz) {
@@ -423,6 +426,22 @@ public class Context {
 
     public List<JClass> classes() {
         return classes.values().stream().toList();
+    }
+
+    public List<JClass> transformTargets() {
+        var list = new ArrayList<JClass>(classes.size() + artificials.size());
+        list.addAll(classes.values());
+        list.addAll(artificials.values());
+        return list;
+    }
+
+    public <T extends Transformer> T findTransformer(Class<T> type) {
+        for (var t : transformers) {
+            if (type.isInstance(t)) {
+                return type.cast(t);
+            }
+        }
+        return null;
     }
 
     public Map<String, JClass> classMap() {
