@@ -17,7 +17,8 @@ import java.util.ArrayList;
 import java.util.Random;
 
 public class ArithmeticObfuscationTransformer extends Transformer {
-    private static final int MAX_METHOD_INSNS = 6500;
+    private static final int MAX_METHOD_INSNS = 2400;
+    private static final int MAX_C2_BYTES = 5600;
 
     private final Setting<Integer> density = setting("density", 2);
     private final Setting<Boolean> longs = setting("longs", true);
@@ -37,7 +38,7 @@ public class ArithmeticObfuscationTransformer extends Transformer {
         int stride = Math.max(1, density.value());
 
         for (var clazz : context.transformTargets()) {
-            if (clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION))
+            if (clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION, Property.VM_RUNTIME, Property.ARRAY_ORACLE))
                 continue;
             if (Exclusions.ARITHMETIC_OBFUSCATE.excluded(clazz))
                 continue;
@@ -49,7 +50,8 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                     continue;
                 if (method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR, Property.IGNORE_MBA))
                     continue;
-                if (method.insns().size() == 0 || method.insns().size() > MAX_METHOD_INSNS)
+                if (method.insns().size() == 0 || method.insns().size() > MAX_METHOD_INSNS
+                        || ASMUtils.estimateBytecodeSize(method.insns()) > MAX_C2_BYTES)
                     continue;
 
                 var frames = method.frames(context);
@@ -75,7 +77,8 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                         seen++;
                         if (stride > 1 && (seen % stride != 0) && rng.nextInt(stride) != 0)
                             continue;
-                        if (method.insns().size() > MAX_METHOD_INSNS)
+                        if (method.insns().size() > MAX_METHOD_INSNS
+                                || ASMUtils.estimateBytecodeSize(method.insns()) > MAX_C2_BYTES)
                             break;
                         if (intA == -1) {
                             intA = method.allocVar(Type.INT_TYPE);
@@ -102,7 +105,8 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                         seen++;
                         if (stride > 1 && (seen % stride != 0) && rng.nextInt(stride) != 0)
                             continue;
-                        if (method.insns().size() > MAX_METHOD_INSNS)
+                        if (method.insns().size() > MAX_METHOD_INSNS
+                                || ASMUtils.estimateBytecodeSize(method.insns()) > MAX_C2_BYTES)
                             break;
                         if (intA == -1) {
                             intA = method.allocVar(Type.INT_TYPE);
@@ -127,7 +131,8 @@ public class ArithmeticObfuscationTransformer extends Transformer {
                     if (stride > 1 && (seen % stride != 0) && rng.nextInt(stride) != 0)
                         continue;
 
-                    if (method.insns().size() > MAX_METHOD_INSNS)
+                    if (method.insns().size() > MAX_METHOD_INSNS
+                            || ASMUtils.estimateBytecodeSize(method.insns()) > MAX_C2_BYTES)
                         break;
 
                     InsnList mba;

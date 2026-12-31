@@ -20,7 +20,8 @@ import org.objectweb.asm.tree.*;
 import java.util.*;
 
 public class ExceptionFlowTransformer extends Transformer {
-    private static final int MAX_METHOD_INSNS = 4000;
+    private static final int MAX_METHOD_INSNS = 2200;
+    private static final int MAX_C2_BYTES = 5400;
 
     private final Setting<Integer> maxTransitions = setting("maxTransitions", 5);
 
@@ -47,7 +48,7 @@ public class ExceptionFlowTransformer extends Transformer {
         int cap = Math.max(1, Math.min(12, maxTransitions.value()));
 
         for (var clazz : context.transformTargets()) {
-            if (clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION, Property.VM_RUNTIME))
+            if (clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION, Property.VM_RUNTIME, Property.ARRAY_ORACLE))
                 continue;
             if (Exclusions.EXCEPTION_FLOW.excluded(clazz))
                 continue;
@@ -61,7 +62,8 @@ public class ExceptionFlowTransformer extends Transformer {
                     continue;
 
                 var insns = method.insns();
-                if (insns.size() < 8 || insns.size() > MAX_METHOD_INSNS)
+                if (insns.size() < 8 || insns.size() > MAX_METHOD_INSNS
+                        || ASMUtils.estimateBytecodeSize(insns) > MAX_C2_BYTES)
                     continue;
 
                 var frames = method.frames(context);

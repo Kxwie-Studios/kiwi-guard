@@ -17,7 +17,8 @@ import java.util.ArrayList;
 import java.util.Random;
 
 public class BogusJumpTransformer extends Transformer {
-    private static final int MAX_METHOD_INSNS = 4000;
+    private static final int MAX_METHOD_INSNS = 2200;
+    private static final int MAX_C2_BYTES = 5400;
     private final Setting<Integer> density = setting("density", 8);
 
     public BogusJumpTransformer() {
@@ -30,7 +31,7 @@ public class BogusJumpTransformer extends Transformer {
         int stride = Math.max(2, density.value());
 
         for (var clazz : context.transformTargets()) {
-            if (clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION)) continue;
+            if (clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION, Property.VM_RUNTIME, Property.ARRAY_ORACLE)) continue;
             if (Exclusions.BOGUS_JUMP.excluded(clazz)) continue;
 
             for (var method : clazz.methods()) {
@@ -39,7 +40,8 @@ public class BogusJumpTransformer extends Transformer {
                 if (method.properties().has(Property.STRING_DECRYPTOR, Property.INTEGER_DECRYPTOR, Property.IGNORE_FLOW)) continue;
 
                 var insns = method.insns();
-                if (insns.size() < 5 || insns.size() > MAX_METHOD_INSNS) continue;
+                if (insns.size() < 5 || insns.size() > MAX_METHOD_INSNS
+                        || ASMUtils.estimateBytecodeSize(insns) > MAX_C2_BYTES) continue;
 
                 var frames = method.frames(context);
                 if (frames == null) continue;
@@ -68,7 +70,8 @@ public class BogusJumpTransformer extends Transformer {
                 int effectiveStride = Math.max(stride, Math.max(1, candidates.size() / maxInsertions));
                 for (int i = 0; i < candidates.size(); i++) {
                     if (i % effectiveStride != 0) continue;
-                    if (inserted >= maxInsertions || insns.size() > MAX_METHOD_INSNS) break;
+                    if (inserted >= maxInsertions || insns.size() > MAX_METHOD_INSNS
+                            || ASMUtils.estimateBytecodeSize(insns) > MAX_C2_BYTES) break;
 
                     var insn = candidates.get(i);
                     var frame = frames.get(insn);

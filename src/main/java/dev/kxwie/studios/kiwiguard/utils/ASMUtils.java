@@ -278,4 +278,32 @@ public class ASMUtils implements Opcodes {
 
         return m;
     }
+
+    public static int estimateBytecodeSize(InsnList insns) {
+        int bytes = 0;
+        for (var insn : insns) {
+            int op = insn.getOpcode();
+            if (op < 0) continue;
+            if (insn instanceof TableSwitchInsnNode ts) {
+                bytes += 16 + Math.max(0, ts.max - ts.min + 1) * 4;
+            } else if (insn instanceof LookupSwitchInsnNode ls) {
+                bytes += 12 + (ls.labels != null ? ls.labels.size() * 8 : 0);
+            } else if (insn instanceof InvokeDynamicInsnNode || op == INVOKEINTERFACE) {
+                bytes += 5;
+            } else if (insn instanceof MultiANewArrayInsnNode) {
+                bytes += 4;
+            } else if (insn instanceof FieldInsnNode || insn instanceof MethodInsnNode
+                    || insn instanceof TypeInsnNode || insn instanceof JumpInsnNode
+                    || insn instanceof LdcInsnNode || op == SIPUSH || op == IINC) {
+                bytes += 3;
+            } else if (insn instanceof VarInsnNode v) {
+                bytes += (v.var <= 3) ? 1 : (v.var <= 255 ? 2 : 4);
+            } else if (insn instanceof IntInsnNode) {
+                bytes += 2;
+            } else {
+                bytes += 1;
+            }
+        }
+        return bytes;
+    }
 }

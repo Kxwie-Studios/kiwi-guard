@@ -123,15 +123,62 @@ public class StaticArrayShieldTransformer extends Transformer {
         }
 
         var mixMethod = generateArxMix32(context, oracle, mixer);
+        mixMethod.properties().add(Property.IGNORE_FLOW);
+        mixMethod.properties().add(Property.IGNORE_MBA);
         var unpackMethod = generateUnpackInts(context, oracle, packMul);
+        unpackMethod.properties().add(Property.IGNORE_FLOW);
+        unpackMethod.properties().add(Property.IGNORE_MBA);
         var oracleClinit = oracle.findOrCreateClinit();
+        oracleClinit.properties().add(Property.IGNORE_FLOW);
+        oracleClinit.properties().add(Property.IGNORE_MBA);
         var oracleClinitBuilder = new InsnBuilder();
+
+        JField runtimeNonceField = null;
+        JMethod mintCallerMethod = null;
+        Map<JClass, JField> ownerTokenFields = new IdentityHashMap<>();
+        if (probeGen != null && probeClass != null) {
+            runtimeNonceField = oracle.createField(ACC_PRIVATE | ACC_STATIC | ACC_FINAL,
+                    context.dictionary().newFieldName(oracle, "I"), "I");
+            oracleClinitBuilder
+                    .method(INVOKESTATIC, "java/lang/System", "nanoTime", "()J")
+                    .dup2()
+                    ._int(32).lushr().lxor().l2i()
+                    .add(new LdcInsnNode(Type.getObjectType(oracle.name())))
+                    .method(INVOKESTATIC, "java/lang/System", "identityHashCode", "(Ljava/lang/Object;)I")
+                    .ixor()
+                    ._int(1).ior()
+                    .field(PUTSTATIC, oracle.name(), runtimeNonceField.name(), "I");
+
+            var mintName = context.dictionary().newMethodName(oracle, "()I");
+            mintCallerMethod = oracle.createMethod(ACC_PUBLIC | ACC_STATIC, mintName, "()I");
+            mintCallerMethod.properties().add(Property.IGNORE_FLOW);
+            mintCallerMethod.properties().add(Property.IGNORE_MBA);
+            int chSlot = mintCallerMethod.allocVar(Type.LONG_TYPE);
+            new InsnBuilder(mintCallerMethod.insns())
+                    .label(new LabelNode())
+                    .field(GETSTATIC, probeClass.name(), probeGen.walkerField.name(), probeGen.walkerField.desc())
+                    .field(GETSTATIC, probeClass.name(), probeGen.instanceField.name(), probeGen.instanceField.desc())
+                    .method(INVOKEVIRTUAL, "java/lang/StackWalker", "walk", "(Ljava/util/function/Function;)Ljava/lang/Object;")
+                    .type(CHECKCAST, "java/lang/Long")
+                    .method(INVOKEVIRTUAL, "java/lang/Long", "longValue", "()J")
+                    ._var(LSTORE, chSlot)
+                    ._var(LLOAD, chSlot).l2i()
+                    ._var(LLOAD, chSlot)._int(32).lushr().l2i().ixor()
+                    .field(GETSTATIC, oracle.name(), runtimeNonceField.name(), "I")
+                    .ixor()
+                    ._ireturn();
+        }
 
         for (var plan : plans) {
             boolean anyVirt = virtualizer != null && plan.sites().stream()
                     .anyMatch(s -> virtualizer.willTarget(s.method().owner(), s.method()));
+            boolean useCallerMint = !anyVirt && probeGen != null && probeClass != null
+                    && plan.sites().stream().allMatch(s -> !s.method().owner().isInterface());
             applyShieldPlan(context, rng, oracle, mixer, packMul,
                     anyVirt ? null : probeGen, anyVirt ? null : probeClass,
+                    useCallerMint ? runtimeNonceField : null,
+                    useCallerMint ? mintCallerMethod : null,
+                    ownerTokenFields,
                     mixMethod, unpackMethod, oracleClinitBuilder, plan);
             markChange();
         }
@@ -148,6 +195,9 @@ public class StaticArrayShieldTransformer extends Transformer {
             int packMul,
             StackFrameProbeClassGenerator probeGen,
             JClass probeClass,
+            JField runtimeNonceField,
+            JMethod mintCallerMethod,
+            Map<JClass, JField> ownerTokenFields,
             JMethod mixMethod,
             JMethod unpackMethod,
             InsnBuilder oracleClinitBuilder,
@@ -205,6 +255,8 @@ public class StaticArrayShieldTransformer extends Transformer {
 
         var getterName = context.dictionary().newMethodName(oracle, "(II)I");
         var getter = oracle.createMethod(ACC_PUBLIC | ACC_STATIC, getterName, "(II)I");
+        getter.properties().add(Property.IGNORE_FLOW);
+        getter.properties().add(Property.IGNORE_MBA);
         int idxVar = getter.allocVar(Type.INT_TYPE);
         int tokVar = getter.allocVar(Type.INT_TYPE);
         int chVar = getter.allocVar(Type.LONG_TYPE);
@@ -226,9 +278,13 @@ public class StaticArrayShieldTransformer extends Transformer {
                 .athrow()
                 .label(okLabel);
 
-        if (probeGen != null && probeClass != null) {
-            gb.field(GETSTATIC, "java/lang/StackWalker$Option", "RETAIN_CLASS_REFERENCE", "Ljava/lang/StackWalker$Option;")
-                    .method(INVOKESTATIC, "java/lang/StackWalker", "getInstance", "(Ljava/lang/StackWalker$Option;)Ljava/lang/StackWalker;")
+        if (runtimeNonceField != null) {
+            gb._var(ILOAD, tokVar)
+                    .field(GETSTATIC, oracle.name(), runtimeNonceField.name(), "I")
+                    .ixor()
+                    ._var(ISTORE, tokVar);
+        } else if (probeGen != null && probeClass != null) {
+            gb.field(GETSTATIC, probeClass.name(), probeGen.walkerField.name(), probeGen.walkerField.desc())
                     .field(GETSTATIC, probeClass.name(), probeGen.instanceField.name(), probeGen.instanceField.desc())
                     .method(INVOKEVIRTUAL, "java/lang/StackWalker", "walk", "(Ljava/util/function/Function;)Ljava/lang/Object;")
                     .type(CHECKCAST, "java/lang/Long")
@@ -291,16 +347,43 @@ public class StaticArrayShieldTransformer extends Transformer {
                 method.insns().insertBefore(site.consumerInsn(), lenInsns);
                 method.insns().remove(site.consumerInsn());
             } else {
-                int siteTok = callerToken;
-                if (probeGen != null) {
+                InsnList callInsns;
+                if (runtimeNonceField != null && mintCallerMethod != null && probeGen != null) {
+                    var owner = method.owner();
+                    var tokField = ownerTokenFields.get(owner);
+                    if (tokField == null) {
+                        var tokName = context.dictionary().newFieldName(owner, "I");
+                        tokField = owner.createField(ACC_PRIVATE | ACC_STATIC | ACC_FINAL, tokName, "I");
+                        var ownerClinit = owner.findOrCreateClinit();
+                        ownerClinit.insns().insert(new InsnBuilder()
+                                .label(new LabelNode())
+                                .method(INVOKESTATIC, oracle.name(), mintCallerMethod.name(), mintCallerMethod.desc())
+                                .addProps(context, Property.IGNORE_REF_OBFUSCATION)
+                                .field(PUTSTATIC, owner.name(), tokField.name(), "I")
+                                .result());
+                        ownerTokenFields.put(owner, tokField);
+                    }
                     long ch = probeGen.computeCallerHashForProbe(
-                            method.owner().name().replace('/', '.'),
-                            method.name(),
-                            method.desc()
+                            owner.name().replace('/', '.'),
+                            "<clinit>",
+                            "()V"
                     );
-                    siteTok = callerToken ^ ((int) ch) ^ ((int) (ch >>> 32));
+                    int siteTok = callerToken ^ ((int) ch) ^ ((int) (ch >>> 32));
+                    callInsns = emitTokenOrConst(context, method, frame, siteTok);
+                    callInsns.add(new FieldInsnNode(GETSTATIC, owner.name(), tokField.name(), "I"));
+                    callInsns.add(new InsnNode(IXOR));
+                } else {
+                    int siteTok = callerToken;
+                    if (probeGen != null) {
+                        long ch = probeGen.computeCallerHashForProbe(
+                                method.owner().name().replace('/', '.'),
+                                method.name(),
+                                method.desc()
+                        );
+                        siteTok = callerToken ^ ((int) ch) ^ ((int) (ch >>> 32));
+                    }
+                    callInsns = emitTokenOrConst(context, method, frame, siteTok);
                 }
-                var callInsns = emitTokenOrConst(context, method, frame, siteTok);
                 callInsns.add(context.properties().add(
                         new MethodInsnNode(INVOKESTATIC, oracle.name(), getterName, "(II)I", false),
                         Property.IGNORE_REF_OBFUSCATION

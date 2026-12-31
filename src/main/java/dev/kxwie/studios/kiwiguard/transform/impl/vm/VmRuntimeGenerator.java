@@ -67,6 +67,10 @@ public final class VmRuntimeGenerator implements Opcodes {
                 context.dictionary().newFieldName(vm, "[I"), "[I");
         var wbAddField = vm.createField(ACC_PRIVATE | ACC_STATIC | ACC_FINAL,
                 context.dictionary().newFieldName(vm, "[I"), "[I");
+        var verifiedOwnerField = vm.createField(ACC_PRIVATE | ACC_STATIC | ACC_FINAL,
+                context.dictionary().newFieldName(vm, "[Ljava/lang/Class;"), "[Ljava/lang/Class;");
+        var verifiedHashField = vm.createField(ACC_PRIVATE | ACC_STATIC | ACC_FINAL,
+                context.dictionary().newFieldName(vm, "[J"), "[J");
 
         long descKey = rng.nextLong();
         var decStrMethod = generateDecryptStr(context, vm, descKey, isa.arxMix);
@@ -75,8 +79,10 @@ public final class VmRuntimeGenerator implements Opcodes {
         var nextKeyMethod = generateNextRegKey(context, vm, isa, sboxArxMethod);
         var wbEncBin32Method = generateWbEncBin32(context, vm, isa);
         var wbEncAddSub32Method = generateWbEncAddSub32(context, vm, isa, wbAddField);
+        var wbEncBlinded32Method = generateWbEncBlinded32(context, vm, isa, nextKeyMethod, wbEncBin32Method, wbEncAddSub32Method, wbXorField);
         var wbEncXor64Method = generateWbEncXor64(context, vm, isa, wbXorField);
         var wbEncAddSub64Method = generateWbEncAddSub64(context, vm, isa, wbAddField);
+        var wbEncLongStepMethod = generateWbEncLongStep(context, vm, nextKeyMethod, wbEncXor64Method, wbEncAddSub64Method);
         var loadClsMethod = generateLoadClass(context, vm, clsPoolField, decStrMethod, isa.clsSalt);
         var invokeMemMethod = generateInvokeMember(context, vm, memPoolField, mhCacheField, decStrMethod, sboxArxMethod, isa);
         var newPrimArrMethod = generateNewPrimArr(context, vm);
@@ -90,16 +96,22 @@ public final class VmRuntimeGenerator implements Opcodes {
 
         generateClinit(context, vm, isa, pool, methods, descKey, rng,
                 codeField, initRkField, strPoolField, clsPoolField, memPoolField, mhCacheField, swField,
-                sboxS0Field, sboxS1Field, wbXorField, wbAndField, wbOrField, wbAddField, unpackIntsMethod);
+                sboxS0Field, sboxS1Field, wbXorField, wbAndField, wbOrField, wbAddField,
+                verifiedOwnerField, verifiedHashField, unpackIntsMethod);
 
-        var execMethod = generateExec(context, vm, isa, probeClass, probeGen.instanceField,
+        var execMethod = generateExec(context, vm, isa, probeClass, probeGen.instanceField, probeGen.walkerField,
                 codeField, initRkField, strPoolField, swField,
-                wbXorField, wbAndField, wbOrField,
+                wbXorField, wbAndField, wbOrField, verifiedOwnerField, verifiedHashField,
                 decStrMethod, loadClsMethod, invokeMemMethod,
                 newPrimArrMethod, newObjArrMethod, primLoadMethod, primStoreMethod,
                 convMethod, cmp1Method, cmp2Method, rethrowMethod,
                 sboxArxMethod, nextKeyMethod, wbEncBin32Method, wbEncAddSub32Method,
-                wbEncXor64Method, wbEncAddSub64Method);
+                wbEncBlinded32Method, wbEncLongStepMethod);
+
+        for (var vmMethod : vm.methods()) {
+            vmMethod.properties().add(Property.IGNORE_FLOW);
+            vmMethod.properties().add(Property.IGNORE_MBA);
+        }
 
         context.addArtificial(vm);
         return new GeneratedVm(vm, execMethod, probeGen);
@@ -149,11 +161,15 @@ public final class VmRuntimeGenerator implements Opcodes {
             JField wbAndField,
             JField wbOrField,
             JField wbAddField,
+            JField verifiedOwnerField,
+            JField verifiedHashField,
             JMethod unpackIntsMethod
     ) {
         var clinit = vm.findOrCreateClinit();
         var b = new InsnBuilder().label(new LabelNode());
 
+        b._int(methods.size()).anewarray("java/lang/Class").field(PUTSTATIC, vm.name(), verifiedOwnerField.name(), verifiedOwnerField.desc());
+        b._int(methods.size()).newarray(T_LONG).field(PUTSTATIC, vm.name(), verifiedHashField.name(), verifiedHashField.desc());
         b._int(methods.size()).anewarray("[I").field(PUTSTATIC, vm.name(), codeField.name(), codeField.desc());
         b._int(methods.size()).newarray(T_INT).field(PUTSTATIC, vm.name(), initRkField.name(), initRkField.desc());
         for (int i = 0; i < methods.size(); i++) {
@@ -501,6 +517,156 @@ public final class VmRuntimeGenerator implements Opcodes {
                 ._goto(loop)
                 .label(done)
                 ._var(LLOAD, outVar)._lreturn();
+        return m;
+    }
+
+    private static JMethod generateWbEncBlinded32(
+            Context context,
+            JClass vm,
+            VmIsa isa,
+            JMethod nextKeyMethod,
+            JMethod wbEncBin32Method,
+            JMethod wbEncAddSub32Method,
+            JField wbXorField
+    ) {
+        var desc = "([J[I[J[JIIII)V";
+        var m = vm.createMethod(ACC_PRIVATE | ACC_STATIC, context.dictionary().newMethodName(vm, desc), desc);
+        int saccBoxVar = m.allocVar();
+        int stateVar = m.allocVar();
+        int pVar = m.allocVar();
+        int mVar = m.allocVar();
+        int a0 = m.allocVar(Type.INT_TYPE);
+        int a1 = m.allocVar(Type.INT_TYPE);
+        int a2 = m.allocVar(Type.INT_TYPE);
+        int modeVar = m.allocVar(Type.INT_TYPE);
+        int eaVar = m.allocVar(Type.INT_TYPE);
+        int kaVar = m.allocVar(Type.INT_TYPE);
+        int ebVar = m.allocVar(Type.INT_TYPE);
+        int kbVar = m.allocVar(Type.INT_TYPE);
+        int kmVar = m.allocVar(Type.INT_TYPE);
+        int emVar = m.allocVar(Type.INT_TYPE);
+        int t1Var = m.allocVar(Type.INT_TYPE);
+        int t2Var = m.allocVar(Type.INT_TYPE);
+        int nkVar = m.allocVar(Type.LONG_TYPE);
+
+        var lFirstXor = new LabelNode();
+        var lFirstDone = new LabelNode();
+        var lSecXor = new LabelNode();
+        var lSecDone = new LabelNode();
+        var lFinXor = new LabelNode();
+        var lFinDone = new LabelNode();
+
+        var b = new InsnBuilder(m.insns())
+                .label(new LabelNode())
+                ._var(ALOAD, pVar)._var(ILOAD, a1).laload().l2i()._var(ISTORE, eaVar)
+                ._var(ALOAD, mVar)._var(ILOAD, a1).laload().l2i()._var(ISTORE, kaVar)
+                ._var(ALOAD, pVar)._var(ILOAD, a2).laload().l2i()._var(ISTORE, ebVar)
+                ._var(ALOAD, mVar)._var(ILOAD, a2).laload().l2i()._var(ISTORE, kbVar)
+                ._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a1)
+                .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                .l2i()._var(ISTORE, kmVar)
+                ._var(ALOAD, saccBoxVar)._int(0).laload().l2i()
+                ._var(ILOAD, kmVar).ixor()._var(ISTORE, emVar)
+                ._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a2)
+                .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                .l2i()._var(ISTORE, t1Var)
+                ._var(ILOAD, modeVar)._int(3).jump(IF_ICMPEQ, lFirstXor)
+                ._var(ILOAD, eaVar)._var(ILOAD, kaVar)._var(ILOAD, emVar)._var(ILOAD, kmVar)._var(ILOAD, t1Var)
+                ._var(ILOAD, modeVar)._int(1).iand()
+                .method(INVOKESTATIC, vm.name(), wbEncAddSub32Method.name(), wbEncAddSub32Method.desc())
+                ._goto(lFirstDone)
+                .label(lFirstXor)
+                .field(GETSTATIC, vm.name(), wbXorField.name(), wbXorField.desc())._int(isa.wbOmXor)
+                ._var(ILOAD, eaVar)._var(ILOAD, kaVar)._var(ILOAD, emVar)._var(ILOAD, kmVar)._var(ILOAD, t1Var)
+                .method(INVOKESTATIC, vm.name(), wbEncBin32Method.name(), wbEncBin32Method.desc())
+                .label(lFirstDone)
+                ._var(ISTORE, eaVar)
+                ._var(ILOAD, t1Var)._var(ISTORE, kaVar)
+                ._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)._int(9).ixor()
+                .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                .l2i()._var(ISTORE, t2Var)
+                ._var(ILOAD, modeVar)._int(3).jump(IF_ICMPEQ, lSecXor)
+                ._var(ILOAD, ebVar)._var(ILOAD, kbVar)._var(ILOAD, emVar)._var(ILOAD, kmVar)._var(ILOAD, t2Var)
+                ._var(ILOAD, modeVar)._int(2).iand()._int(1).iushr()._int(1).ixor()
+                .method(INVOKESTATIC, vm.name(), wbEncAddSub32Method.name(), wbEncAddSub32Method.desc())
+                ._goto(lSecDone)
+                .label(lSecXor)
+                .field(GETSTATIC, vm.name(), wbXorField.name(), wbXorField.desc())._int(isa.wbOmXor)
+                ._var(ILOAD, ebVar)._var(ILOAD, kbVar)._var(ILOAD, emVar)._var(ILOAD, kmVar)._var(ILOAD, t2Var)
+                .method(INVOKESTATIC, vm.name(), wbEncBin32Method.name(), wbEncBin32Method.desc())
+                .label(lSecDone)
+                ._var(ISTORE, ebVar)
+                ._var(ILOAD, t2Var)._var(ISTORE, kbVar)
+                ._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)
+                .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                ._var(LSTORE, nkVar)
+                ._var(LLOAD, nkVar).l2i()._var(ISTORE, kmVar)
+                ._var(ILOAD, modeVar)._int(3).jump(IF_ICMPEQ, lFinXor)
+                ._var(ILOAD, eaVar)._var(ILOAD, kaVar)._var(ILOAD, ebVar)._var(ILOAD, kbVar)._var(ILOAD, kmVar)
+                ._var(ILOAD, modeVar)._int(0).jump(IF_ICMPEQ, lFinDone);
+        var lFinCall = new LabelNode();
+        b._int(1)._goto(lFinCall)
+                .label(lFinDone)
+                ._int(0)
+                .label(lFinCall)
+                .method(INVOKESTATIC, vm.name(), wbEncAddSub32Method.name(), wbEncAddSub32Method.desc());
+        var lStore = new LabelNode();
+        b._goto(lStore)
+                .label(lFinXor)
+                .field(GETSTATIC, vm.name(), wbXorField.name(), wbXorField.desc())._int(isa.wbOmXor)
+                ._var(ILOAD, eaVar)._var(ILOAD, kaVar)._var(ILOAD, ebVar)._var(ILOAD, kbVar)._var(ILOAD, kmVar)
+                .method(INVOKESTATIC, vm.name(), wbEncBin32Method.name(), wbEncBin32Method.desc())
+                .label(lStore)
+                ._var(ISTORE, emVar);
+        emitEncodedStoreIntRaw(b, pVar, mVar, a0, emVar, nkVar);
+        b._return();
+        return m;
+    }
+
+    private static JMethod generateWbEncLongStep(
+            Context context,
+            JClass vm,
+            JMethod nextKeyMethod,
+            JMethod wbEncXor64Method,
+            JMethod wbEncAddSub64Method
+    ) {
+        var desc = "([J[I[J[JIIIII)V";
+        var m = vm.createMethod(ACC_PRIVATE | ACC_STATIC, context.dictionary().newMethodName(vm, desc), desc);
+        int saccBoxVar = m.allocVar();
+        int stateVar = m.allocVar();
+        int pVar = m.allocVar();
+        int mVar = m.allocVar();
+        int a0 = m.allocVar(Type.INT_TYPE);
+        int first = m.allocVar(Type.INT_TYPE);
+        int second = m.allocVar(Type.INT_TYPE);
+        int saltVar = m.allocVar(Type.INT_TYPE);
+        int modeVar = m.allocVar(Type.INT_TYPE);
+        int nkVar = m.allocVar(Type.LONG_TYPE);
+        int erVar = m.allocVar(Type.LONG_TYPE);
+
+        var lXor = new LabelNode();
+        var lDone = new LabelNode();
+        new InsnBuilder(m.insns())
+                .label(new LabelNode())
+                ._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)._var(ILOAD, saltVar).ixor()
+                .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
+                ._var(LSTORE, nkVar)
+                ._var(ALOAD, pVar)._var(ILOAD, first).laload()
+                ._var(ALOAD, mVar)._var(ILOAD, first).laload()
+                ._var(ALOAD, pVar)._var(ILOAD, second).laload()
+                ._var(ALOAD, mVar)._var(ILOAD, second).laload()
+                ._var(LLOAD, nkVar)
+                ._var(ILOAD, modeVar)._int(2).jump(IF_ICMPEQ, lXor)
+                ._var(ILOAD, modeVar)
+                .method(INVOKESTATIC, vm.name(), wbEncAddSub64Method.name(), wbEncAddSub64Method.desc())
+                ._goto(lDone)
+                .label(lXor)
+                .method(INVOKESTATIC, vm.name(), wbEncXor64Method.name(), wbEncXor64Method.desc())
+                .label(lDone)
+                ._var(LSTORE, erVar)
+                ._var(ALOAD, mVar)._var(ILOAD, a0)._var(LLOAD, nkVar).lastore()
+                ._var(ALOAD, pVar)._var(ILOAD, a0)._var(LLOAD, erVar).lastore()
+                ._return();
         return m;
     }
 
@@ -1321,6 +1487,7 @@ public final class VmRuntimeGenerator implements Opcodes {
             VmIsa isa,
             JClass probeClass,
             JField probeInstanceField,
+            JField probeWalkerField,
             JField codeField,
             JField initRkField,
             JField strPoolField,
@@ -1328,6 +1495,8 @@ public final class VmRuntimeGenerator implements Opcodes {
             JField wbXorField,
             JField wbAndField,
             JField wbOrField,
+            JField verifiedOwnerField,
+            JField verifiedHashField,
             JMethod decStr,
             JMethod loadCls,
             JMethod invokeMem,
@@ -1343,8 +1512,8 @@ public final class VmRuntimeGenerator implements Opcodes {
             JMethod nextKeyMethod,
             JMethod wbEncBin32Method,
             JMethod wbEncAddSub32Method,
-            JMethod wbEncXor64Method,
-            JMethod wbEncAddSub64Method
+            JMethod wbEncBlinded32Method,
+            JMethod wbEncLongStepMethod
     ) {
         var exec = vm.createMethod(ACC_PUBLIC | ACC_STATIC, context.dictionary().newMethodName(vm, EXEC_DESC), EXEC_DESC);
         int lookupVar = exec.allocVar();
@@ -1497,15 +1666,46 @@ public final class VmRuntimeGenerator implements Opcodes {
             buckets[bk].put(e.getKey(), e.getValue());
         }
 
+        var callerSlow = new LabelNode();
+        var callerReady = new LabelNode();
         var b = new InsnBuilder(exec.insns())
                 .label(new LabelNode())
-                .field(GETSTATIC, "java/lang/StackWalker$Option", "RETAIN_CLASS_REFERENCE", "Ljava/lang/StackWalker$Option;")
-                .method(INVOKESTATIC, "java/lang/StackWalker", "getInstance", "(Ljava/lang/StackWalker$Option;)Ljava/lang/StackWalker;")
+                ._var(ALOAD, lookupVar)
+                .jump(IFNULL, callerSlow)
+                ._var(ALOAD, lookupVar)
+                .method(INVOKEVIRTUAL, "java/lang/invoke/MethodHandles$Lookup", "lookupModes", "()I")
+                ._int(2).iand()
+                .jump(IFEQ, callerSlow)
+                .field(GETSTATIC, vm.name(), verifiedOwnerField.name(), verifiedOwnerField.desc())
+                ._var(ILOAD, midVar).aaload()
+                ._var(ALOAD, lookupVar)
+                .method(INVOKEVIRTUAL, "java/lang/invoke/MethodHandles$Lookup", "lookupClass", "()Ljava/lang/Class;")
+                .jump(IF_ACMPNE, callerSlow)
+                .field(GETSTATIC, vm.name(), verifiedHashField.name(), verifiedHashField.desc())
+                ._var(ILOAD, midVar).laload()
+                ._var(LSTORE, tmpL0)
+                ._goto(callerReady)
+                .label(callerSlow)
+                .field(GETSTATIC, probeClass.name(), probeWalkerField.name(), probeWalkerField.desc())
                 .field(GETSTATIC, probeClass.name(), probeInstanceField.name(), probeInstanceField.desc())
                 .method(INVOKEVIRTUAL, "java/lang/StackWalker", "walk", "(Ljava/util/function/Function;)Ljava/lang/Object;")
                 .type(CHECKCAST, "java/lang/Long")
                 .method(INVOKEVIRTUAL, "java/lang/Long", "longValue", "()J")
                 ._var(LSTORE, tmpL0)
+                ._var(ALOAD, lookupVar).jump(IFNULL, callerReady)
+                .field(GETSTATIC, vm.name(), verifiedOwnerField.name(), verifiedOwnerField.desc())
+                ._var(ILOAD, midVar).aaload().jump(IFNONNULL, callerReady)
+                ._var(ALOAD, lookupVar)
+                .method(INVOKEVIRTUAL, "java/lang/invoke/MethodHandles$Lookup", "lookupModes", "()I")
+                ._int(2).iand().jump(IFEQ, callerReady)
+                .field(GETSTATIC, vm.name(), verifiedHashField.name(), verifiedHashField.desc())
+                ._var(ILOAD, midVar)._var(LLOAD, tmpL0).lastore()
+                .field(GETSTATIC, vm.name(), verifiedOwnerField.name(), verifiedOwnerField.desc())
+                ._var(ILOAD, midVar)
+                ._var(ALOAD, lookupVar)
+                .method(INVOKEVIRTUAL, "java/lang/invoke/MethodHandles$Lookup", "lookupClass", "()Ljava/lang/Class;")
+                .aastore()
+                .label(callerReady)
                 ._var(ILOAD, tokVar)
                 ._var(LLOAD, tmpL0).l2i().ixor()
                 ._var(LLOAD, tmpL0)._int(32).lushr().l2i().ixor()
@@ -1641,22 +1841,22 @@ public final class VmRuntimeGenerator implements Opcodes {
         b._goto(loop);
 
         emitIntWbAliases(b, lIadd, loop, IADD, vm, fetchMethod, nextKeyMethod, wbEncBin32Method, wbEncAddSub32Method,
-                wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
+                wbEncBlinded32Method, wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
                 a0, a1, a2, tmpI0, tmpI1, tmpI2, tmpI3, tmpI4, tmpI5, tmpL0);
         emitIntWbAliases(b, lIsub, loop, ISUB, vm, fetchMethod, nextKeyMethod, wbEncBin32Method, wbEncAddSub32Method,
-                wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
+                wbEncBlinded32Method, wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
                 a0, a1, a2, tmpI0, tmpI1, tmpI2, tmpI3, tmpI4, tmpI5, tmpL0);
         emitIntMbaAliases(b, lImul, loop, IMUL, vm, fetchMethod, nextKeyMethod, saccBoxVar, isa, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpI0, tmpI1, tmpL0, tmpL1);
         emitIntBinOp(b, lIdiv, loop, IDIV, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
         emitIntBinOp(b, lIrem, loop, IREM, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
         emitIntWbAliases(b, lIxor, loop, IXOR, vm, fetchMethod, nextKeyMethod, wbEncBin32Method, wbEncAddSub32Method,
-                wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
+                wbEncBlinded32Method, wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
                 a0, a1, a2, tmpI0, tmpI1, tmpI2, tmpI3, tmpI4, tmpI5, tmpL0);
         emitIntWbAliases(b, lIand, loop, IAND, vm, fetchMethod, nextKeyMethod, wbEncBin32Method, wbEncAddSub32Method,
-                wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
+                wbEncBlinded32Method, wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
                 a0, a1, a2, tmpI0, tmpI1, tmpI2, tmpI3, tmpI4, tmpI5, tmpL0);
         emitIntWbAliases(b, lIor, loop, IOR, vm, fetchMethod, nextKeyMethod, wbEncBin32Method, wbEncAddSub32Method,
-                wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
+                wbEncBlinded32Method, wbXorField, wbAndField, wbOrField, isa, codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar,
                 a0, a1, a2, tmpI0, tmpI1, tmpI2, tmpI3, tmpI4, tmpI5, tmpL0);
         emitIntBinOp(b, lIshl, loop, ISHL, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
         emitIntBinOp(b, lIshr, loop, ISHR, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
@@ -1670,15 +1870,15 @@ public final class VmRuntimeGenerator implements Opcodes {
         emitEncodedStoreInt(b, vm, nextKeyMethod, saccBoxVar, pVar, mVar, stateVar, a0, tmpL0, tmpL1);
         b._goto(loop);
 
-        emitLongWbAliases(b, lLadd, loop, LADD, vm, fetchMethod, nextKeyMethod, wbEncXor64Method, wbEncAddSub64Method,
-                codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
-        emitLongWbAliases(b, lLsub, loop, LSUB, vm, fetchMethod, nextKeyMethod, wbEncXor64Method, wbEncAddSub64Method,
-                codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitLongWbAliases(b, lLadd, loop, LADD, vm, fetchMethod, wbEncLongStepMethod,
+                codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar, a0, a1, a2);
+        emitLongWbAliases(b, lLsub, loop, LSUB, vm, fetchMethod, wbEncLongStepMethod,
+                codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar, a0, a1, a2);
         emitLongBinOp(b, lLmul, loop, LMUL, false, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
         emitLongBinOp(b, lLdiv, loop, LDIV, false, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
         emitLongBinOp(b, lLrem, loop, LREM, false, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
-        emitLongWbAliases(b, lLxor, loop, LXOR, vm, fetchMethod, nextKeyMethod, wbEncXor64Method, wbEncAddSub64Method,
-                codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
+        emitLongWbAliases(b, lLxor, loop, LXOR, vm, fetchMethod, wbEncLongStepMethod,
+                codeVar, stateVar, tokVar, saccBoxVar, pVar, mVar, a0, a1, a2);
         emitLongBinOp(b, lLand, loop, LAND, false, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
         emitLongBinOp(b, lLor, loop, LOR, false, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
         emitLongBinOp(b, lLshl, loop, LSHL, true, vm, fetchMethod, nextKeyMethod, saccBoxVar, codeVar, stateVar, tokVar, pVar, mVar, a0, a1, a2, tmpL0, tmpL1);
@@ -2109,6 +2309,7 @@ public final class VmRuntimeGenerator implements Opcodes {
             JMethod nextKeyMethod,
             JMethod wbEncBin32Method,
             JMethod wbEncAddSub32Method,
+            JMethod wbEncBlinded32Method,
             JField wbXorField,
             JField wbAndField,
             JField wbOrField,
@@ -2135,14 +2336,14 @@ public final class VmRuntimeGenerator implements Opcodes {
             emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a0);
             emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a1);
             emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a2);
-            b._var(ALOAD, pVar)._var(ILOAD, a1).laload().l2i()._var(ISTORE, eaVar)
-                    ._var(ALOAD, mVar)._var(ILOAD, a1).laload().l2i()._var(ISTORE, kaVar)
-                    ._var(ALOAD, pVar)._var(ILOAD, a2).laload().l2i()._var(ISTORE, ebVar)
-                    ._var(ALOAD, mVar)._var(ILOAD, a2).laload().l2i()._var(ISTORE, kbVar);
             boolean useBlinded = (i == 2 && (jvmOp == IADD || jvmOp == ISUB || jvmOp == IXOR))
                     || (i == 1 && jvmOp == ISUB);
             if (!useBlinded) {
-                b._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)._int(i * 5).ixor()
+                b._var(ALOAD, pVar)._var(ILOAD, a1).laload().l2i()._var(ISTORE, eaVar)
+                        ._var(ALOAD, mVar)._var(ILOAD, a1).laload().l2i()._var(ISTORE, kaVar)
+                        ._var(ALOAD, pVar)._var(ILOAD, a2).laload().l2i()._var(ISTORE, ebVar)
+                        ._var(ALOAD, mVar)._var(ILOAD, a2).laload().l2i()._var(ISTORE, kbVar)
+                        ._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)._int(i * 5).ixor()
                         .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
                         ._var(LSTORE, nkVar)
                         ._var(LLOAD, nkVar).l2i()._var(ISTORE, kmVar);
@@ -2156,36 +2357,10 @@ public final class VmRuntimeGenerator implements Opcodes {
                 b._var(ISTORE, emVar);
                 emitEncodedStoreIntRaw(b, pVar, mVar, a0, emVar, nkVar);
             } else {
-                b._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a1)
-                        .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
-                        .l2i()._var(ISTORE, kmVar)
-                        ._var(ALOAD, saccBoxVar)._int(0).laload().l2i()
-                        ._var(ILOAD, kmVar).ixor()._var(ISTORE, emVar)
-                        ._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a2)
-                        .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
-                        ._var(LSTORE, nkVar);
-                int firstOp = (jvmOp == IXOR) ? IXOR : ((jvmOp == ISUB && i == 1) ? ISUB : IADD);
-                int secondOp = (jvmOp == IXOR) ? IXOR : ((jvmOp == IADD) ? ISUB : firstOp);
-                b._var(LLOAD, nkVar).l2i()._var(ISTORE, a1);
-                emitWbIntCall(b, firstOp, vm, wbEncBin32Method, wbEncAddSub32Method, wbXorField, wbAndField, wbOrField,
-                        isa, eaVar, kaVar, emVar, kmVar, a1);
-                b._var(ISTORE, eaVar)
-                        ._var(ILOAD, a1)._var(ISTORE, kaVar)
-                        ._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)._int(9).ixor()
-                        .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
-                        .l2i()._var(ISTORE, a2);
-                emitWbIntCall(b, secondOp, vm, wbEncBin32Method, wbEncAddSub32Method, wbXorField, wbAndField, wbOrField,
-                        isa, ebVar, kbVar, emVar, kmVar, a2);
-                b._var(ISTORE, ebVar)
-                        ._var(ILOAD, a2)._var(ISTORE, kbVar)
-                        ._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)
-                        .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
-                        ._var(LSTORE, nkVar)
-                        ._var(LLOAD, nkVar).l2i()._var(ISTORE, kmVar);
-                emitWbIntCall(b, jvmOp, vm, wbEncBin32Method, wbEncAddSub32Method, wbXorField, wbAndField, wbOrField,
-                        isa, eaVar, kaVar, ebVar, kbVar, kmVar);
-                b._var(ISTORE, emVar);
-                emitEncodedStoreIntRaw(b, pVar, mVar, a0, emVar, nkVar);
+                int mode = (jvmOp == IXOR) ? 3 : ((jvmOp == IADD) ? 0 : ((i == 1) ? 1 : 2));
+                b._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ALOAD, pVar)._var(ALOAD, mVar)
+                        ._var(ILOAD, a0)._var(ILOAD, a1)._var(ILOAD, a2)._int(mode)
+                        .method(INVOKESTATIC, vm.name(), wbEncBlinded32Method.name(), wbEncBlinded32Method.desc());
             }
             b._goto(loop);
         }
@@ -2198,9 +2373,7 @@ public final class VmRuntimeGenerator implements Opcodes {
             int jvmOp,
             JClass vm,
             JMethod fetchMethod,
-            JMethod nextKeyMethod,
-            JMethod wbEncXor64Method,
-            JMethod wbEncAddSub64Method,
+            JMethod wbEncLongStepMethod,
             int codeVar,
             int stateVar,
             int tokVar,
@@ -2209,35 +2382,20 @@ public final class VmRuntimeGenerator implements Opcodes {
             int mVar,
             int a0,
             int a1,
-            int a2,
-            int nkVar,
-            int erVar
+            int a2
     ) {
+        int mode = (jvmOp == LXOR) ? 2 : (jvmOp == LSUB ? 1 : 0);
         for (int i = 0; i < lbls.length; i++) {
             b.label(lbls[i]);
             emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a0);
             emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a1);
             emitFetch(b, vm, fetchMethod, codeVar, stateVar, tokVar, a2);
-            b._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ILOAD, a0)._int(i * 7).ixor()
-                    .method(INVOKESTATIC, vm.name(), nextKeyMethod.name(), nextKeyMethod.desc())
-                    ._var(LSTORE, nkVar);
             boolean swap = (i == 1 && (jvmOp == LADD || jvmOp == LXOR));
             int first = swap ? a2 : a1;
             int second = swap ? a1 : a2;
-            b._var(ALOAD, pVar)._var(ILOAD, first).laload()
-                    ._var(ALOAD, mVar)._var(ILOAD, first).laload()
-                    ._var(ALOAD, pVar)._var(ILOAD, second).laload()
-                    ._var(ALOAD, mVar)._var(ILOAD, second).laload()
-                    ._var(LLOAD, nkVar);
-            if (jvmOp == LXOR) {
-                b.method(INVOKESTATIC, vm.name(), wbEncXor64Method.name(), wbEncXor64Method.desc());
-            } else {
-                b._int(jvmOp == LSUB ? 1 : 0)
-                        .method(INVOKESTATIC, vm.name(), wbEncAddSub64Method.name(), wbEncAddSub64Method.desc());
-            }
-            b._var(LSTORE, erVar)
-                    ._var(ALOAD, mVar)._var(ILOAD, a0)._var(LLOAD, nkVar).lastore()
-                    ._var(ALOAD, pVar)._var(ILOAD, a0)._var(LLOAD, erVar).lastore()
+            b._var(ALOAD, saccBoxVar)._var(ALOAD, stateVar)._var(ALOAD, pVar)._var(ALOAD, mVar)
+                    ._var(ILOAD, a0)._var(ILOAD, first)._var(ILOAD, second)._int(i * 7)._int(mode)
+                    .method(INVOKESTATIC, vm.name(), wbEncLongStepMethod.name(), wbEncLongStepMethod.desc())
                     ._goto(loop);
         }
     }

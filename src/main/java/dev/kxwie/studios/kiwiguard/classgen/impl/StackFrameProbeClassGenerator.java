@@ -14,14 +14,15 @@ import java.util.Random;
 
 public class StackFrameProbeClassGenerator implements IClassGen, Opcodes {
     public JField instanceField;
+    public JField walkerField;
     private final long hashOffset;
     private final long hashPrime;
     private final long sepA;
     private final long sepB;
 
     public StackFrameProbeClassGenerator() {
-        this.hashOffset = 0xcbf29ce484222325L;
-        this.hashPrime = 0x100000001b3L;
+        this.hashOffset = 0x6B43A9B5D27F1E3DL;
+        this.hashPrime = 0x2545F4914F6CDD1DL;
         this.sepA = 35L;
         this.sepB = 58L;
     }
@@ -29,7 +30,7 @@ public class StackFrameProbeClassGenerator implements IClassGen, Opcodes {
     public StackFrameProbeClassGenerator(Random rng) {
         this.hashOffset = rng.nextLong() | 1L;
         long p = (rng.nextLong() | 1L);
-        this.hashPrime = (p == 1L || p == -1L) ? 0x100000001b3L : p;
+        this.hashPrime = (p == 1L || p == -1L) ? 0x2545F4914F6CDD1DL : p;
         this.sepA = 17L + rng.nextInt(97);
         this.sepB = 131L + rng.nextInt(97);
     }
@@ -39,12 +40,17 @@ public class StackFrameProbeClassGenerator implements IClassGen, Opcodes {
         var clazz = context.createClass("java/lang/Object", ACC_PUBLIC | ACC_FINAL);
         clazz.interfaces().add("java/util/function/Function");
         clazz.properties().add(Property.SYNTHETIC_HELPER);
+        clazz.properties().add(Property.VM_RUNTIME);
 
         var instDesc = "L" + clazz.name() + ";";
         instanceField = clazz.createField(ACC_PUBLIC | ACC_STATIC | ACC_FINAL,
                 context.dictionary().newFieldName(clazz, instDesc), instDesc);
+        walkerField = clazz.createField(ACC_PUBLIC | ACC_STATIC | ACC_FINAL,
+                context.dictionary().newFieldName(clazz, "Ljava/lang/StackWalker;"), "Ljava/lang/StackWalker;");
 
         var init = clazz.createMethod(ACC_PUBLIC, "<init>", "()V");
+        init.properties().add(Property.IGNORE_FLOW);
+        init.properties().add(Property.IGNORE_MBA);
         new InsnBuilder(init.insns())
                 .label(new LabelNode())
                 ._var(ALOAD, 0)
@@ -52,16 +58,23 @@ public class StackFrameProbeClassGenerator implements IClassGen, Opcodes {
                 ._return();
 
         var clinit = clazz.findOrCreateClinit();
+        clinit.properties().add(Property.IGNORE_FLOW);
+        clinit.properties().add(Property.IGNORE_MBA);
         clinit.insns().insert(new InsnBuilder()
                 .label(new LabelNode())
                 .type(NEW, clazz.name())
                 .dup()
                 .method(INVOKESPECIAL, clazz.name(), "<init>", "()V")
                 .field(PUTSTATIC, clazz.name(), instanceField.name(), instanceField.desc())
+                .field(GETSTATIC, "java/lang/StackWalker$Option", "RETAIN_CLASS_REFERENCE", "Ljava/lang/StackWalker$Option;")
+                .method(INVOKESTATIC, "java/lang/StackWalker", "getInstance", "(Ljava/lang/StackWalker$Option;)Ljava/lang/StackWalker;")
+                .field(PUTSTATIC, clazz.name(), walkerField.name(), walkerField.desc())
                 .result());
 
         var mixName = context.dictionary().newMethodName(clazz, "(JLjava/lang/String;)J");
         var mixMethod = clazz.createMethod(ACC_PRIVATE | ACC_STATIC, mixName, "(JLjava/lang/String;)J");
+        mixMethod.properties().add(Property.IGNORE_FLOW);
+        mixMethod.properties().add(Property.IGNORE_MBA);
         int hVar = mixMethod.allocVar(Type.LONG_TYPE);
         int sVar = mixMethod.allocVar();
         int iVar = mixMethod.allocVar(Type.INT_TYPE);
@@ -92,6 +105,8 @@ public class StackFrameProbeClassGenerator implements IClassGen, Opcodes {
                 ._lreturn();
 
         var apply = clazz.createMethod(ACC_PUBLIC, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;");
+        apply.properties().add(Property.IGNORE_FLOW);
+        apply.properties().add(Property.IGNORE_MBA);
         apply.allocVar();
         int streamVar = apply.allocVar();
         int itVar = apply.allocVar();
@@ -161,12 +176,12 @@ public class StackFrameProbeClassGenerator implements IClassGen, Opcodes {
     }
 
     public static long computeCallerHash(String className, String methodName, String desc) {
-        long h = 0xcbf29ce484222325L;
-        h = mixWithPrime(h, className, 0x100000001b3L);
-        h = (h ^ 35L) * 0x100000001b3L;
-        h = mixWithPrime(h, methodName, 0x100000001b3L);
-        h = (h ^ 58L) * 0x100000001b3L;
-        h = mixWithPrime(h, desc, 0x100000001b3L);
+        long h = 0x6B43A9B5D27F1E3DL;
+        h = mixWithPrime(h, className, 0x2545F4914F6CDD1DL);
+        h = (h ^ 35L) * 0x2545F4914F6CDD1DL;
+        h = mixWithPrime(h, methodName, 0x2545F4914F6CDD1DL);
+        h = (h ^ 58L) * 0x2545F4914F6CDD1DL;
+        h = mixWithPrime(h, desc, 0x2545F4914F6CDD1DL);
         return h;
     }
 

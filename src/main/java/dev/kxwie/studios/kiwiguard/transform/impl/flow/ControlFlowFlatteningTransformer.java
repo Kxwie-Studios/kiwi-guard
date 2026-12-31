@@ -19,8 +19,9 @@ import org.objectweb.asm.tree.*;
 import java.util.*;
 
 public class ControlFlowFlatteningTransformer extends Transformer {
-    private static final int MAX_METHOD_INSNS = 6500;
-    private static final int MAX_FLATTEN_BLOCKS = 180;
+    private static final int MAX_METHOD_INSNS = 2200;
+    private static final int MAX_C2_BYTES = 4400;
+    private static final int MAX_FLATTEN_BLOCKS = 120;
 
     private final Setting<Boolean> useSalt = setting("useSalt", true);
     private final Setting<Integer> decoys = setting("decoys", 6);
@@ -35,7 +36,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
         int decoyTarget = Math.max(4, Math.min(10, decoys.value()));
 
         for (var clazz : context.transformTargets()) {
-            if (clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION))
+            if (clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION, Property.VM_RUNTIME, Property.ARRAY_ORACLE))
                 continue;
             if (Exclusions.FLOW_FLATTEN.excluded(clazz))
                 continue;
@@ -47,7 +48,8 @@ public class ControlFlowFlatteningTransformer extends Transformer {
                     continue;
                 if (Exclusions.FLOW_FLATTEN.excluded(method))
                     continue;
-                if (method.insns().size() < 6 || method.insns().size() > MAX_METHOD_INSNS)
+                if (method.insns().size() < 6 || method.insns().size() > MAX_METHOD_INSNS
+                        || ASMUtils.estimateBytecodeSize(method.insns()) > MAX_C2_BYTES)
                     continue;
 
                 if (flattenMethod(context, method, rng, decoyTarget)) {

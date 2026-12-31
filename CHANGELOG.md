@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.2.0
+
+### Changed
+- **HotSpot C2 JIT compilation budget for VM and obfuscation passes (`VmRuntimeGenerator`, `ASMUtils`, transformers)**: Extracted `wbEncBlinded32` and `wbEncLongStep` helpers to bring generated VM `exec()` from 8,185 bytes down to 7,221 bytes (under HotSpot C2's 8,000-byte `HugeMethodLimit`), added C2-safe bytecode size budgets (`4,400-5,600` bytes) across arithmetic, CFF, bogus-jump, integer, shuffle, and exception passes, and excluded generated VM and stack-probe helpers from redundant nested flow/MBA inflation.
+- **Fast caller-bound authentication (`StaticArrayShieldTransformer`, `VmRuntimeGenerator`, `StackFrameProbeClassGenerator`)**: Replaced per-read `StackWalker.walk()` overhead on shielded static arrays with a per-JVM nonce minted once in `<clinit>` via `StackWalker` (`mintCaller()`), cached a single `static final StackWalker` instance inside the generated probe class (with per-build randomized hash constants replacing textbook FNV defaults), and added a fast private-`Lookup` owner check in `VmRuntimeGenerator`. Measured steady-state latency dropped from `24.9 us -> 138 ns` (`standard`, 180x faster), `26.9 us -> 236 ns` (`strong`, 114x faster), and `8.61 ms -> 4.19 us` (`max`, 2,053x faster, with cold start down from `14.6 s -> 226 ms`).
+
 ## v3.1.0
 
 ### Added

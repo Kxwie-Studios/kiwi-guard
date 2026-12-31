@@ -20,7 +20,8 @@ import java.util.Random;
 import java.util.function.Supplier;
 
 public class IntegerEncryptTransformer extends Transformer {
-    private static final int MAX_METHOD_INSNS = 5500;
+    private static final int MAX_METHOD_INSNS = 2200;
+    private static final int MAX_C2_BYTES = 5200;
     private static final int MAX_INLINE_PER_METHOD = 160;
 
     private final Setting<Boolean> encryptSmallInts = setting("encryptSmallInts", false);
@@ -62,7 +63,8 @@ public class IntegerEncryptTransformer extends Transformer {
                 if (method.properties().has(Property.INTEGER_DECRYPTOR, Property.STRING_DECRYPTOR))
                     continue;
 
-                if (method.insns().size() > MAX_METHOD_INSNS)
+                if (method.insns().size() > MAX_METHOD_INSNS
+                        || ASMUtils.estimateBytecodeSize(method.insns()) > MAX_C2_BYTES)
                     continue;
 
                 var frames = method.frames(context);
@@ -81,7 +83,8 @@ public class IntegerEncryptTransformer extends Transformer {
                     if (context.properties().get(insn).has(Property.IGNORE_INTEGER))
                         continue;
 
-                    if (method.insns().size() > MAX_METHOD_INSNS)
+                    if (method.insns().size() > MAX_METHOD_INSNS
+                            || ASMUtils.estimateBytecodeSize(method.insns()) > MAX_C2_BYTES)
                         break;
 
                     var num = ASMUtils.getInt(insn);

@@ -11,7 +11,8 @@ import org.objectweb.asm.tree.JumpInsnNode;
 import java.util.Collections;
 
 public class ControlFlowShufflingTransformer extends Transformer {
-    private static final int MAX_METHOD_INSNS = 3500;
+    private static final int MAX_METHOD_INSNS = 2200;
+    private static final int MAX_C2_BYTES = 5600;
 
     public ControlFlowShufflingTransformer() {
         super("Control Flow Shuffling", "controlFlowShuffle");
@@ -21,7 +22,7 @@ public class ControlFlowShufflingTransformer extends Transformer {
     public void transform(Context context) {
         var rng = rng(context);
         for(var clazz : context.transformTargets()) {
-            if(clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION))
+            if(clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION, Property.VM_RUNTIME, Property.ARRAY_ORACLE))
                 continue;
 
             if(Exclusions.FLOW_SHUFFLE.excluded(clazz))
@@ -37,7 +38,8 @@ public class ControlFlowShufflingTransformer extends Transformer {
                 if(Exclusions.FLOW_SHUFFLE.excluded(method))
                     continue;
 
-                if(!method.traps().isEmpty() || method.insns().size() > MAX_METHOD_INSNS)
+                if(!method.traps().isEmpty() || method.insns().size() > MAX_METHOD_INSNS
+                        || dev.kxwie.studios.kiwiguard.utils.ASMUtils.estimateBytecodeSize(method.insns()) > MAX_C2_BYTES)
                     continue;
 
                 var graph = method.createFlowGraph(context);
