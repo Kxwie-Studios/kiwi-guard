@@ -98,9 +98,13 @@ public class InlineEphemeralStringDecryptor implements IStringDecryptor {
                 .label(new LabelNode());
 
         if (useStackWalker) {
-            body.field(GETSTATIC, "java/lang/StackWalker$Option", "RETAIN_CLASS_REFERENCE", "Ljava/lang/StackWalker$Option;")
-                    .method(INVOKESTATIC, "java/lang/StackWalker", "getInstance", "(Ljava/lang/StackWalker$Option;)Ljava/lang/StackWalker;")
-                    .field(GETSTATIC, probeClass.name(), probeInstanceField.name(), probeInstanceField.desc())
+            if (probeGen != null && probeGen.walkerField != null) {
+                body.field(GETSTATIC, probeClass.name(), probeGen.walkerField.name(), probeGen.walkerField.desc());
+            } else {
+                body.field(GETSTATIC, "java/lang/StackWalker$Option", "RETAIN_CLASS_REFERENCE", "Ljava/lang/StackWalker$Option;")
+                        .method(INVOKESTATIC, "java/lang/StackWalker", "getInstance", "(Ljava/lang/StackWalker$Option;)Ljava/lang/StackWalker;");
+            }
+            body.field(GETSTATIC, probeClass.name(), probeInstanceField.name(), probeInstanceField.desc())
                     .method(INVOKEVIRTUAL, "java/lang/StackWalker", "walk", "(Ljava/util/function/Function;)Ljava/lang/Object;")
                     .type(CHECKCAST, "java/lang/Long")
                     .method(INVOKEVIRTUAL, "java/lang/Long", "longValue", "()J");

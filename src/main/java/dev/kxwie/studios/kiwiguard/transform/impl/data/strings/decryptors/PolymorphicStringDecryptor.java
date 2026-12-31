@@ -1,6 +1,7 @@
 package dev.kxwie.studios.kiwiguard.transform.impl.data.strings.decryptors;
 
 import dev.kxwie.studios.kiwiguard.analysis.interpreter.SimpleFrame;
+import dev.kxwie.studios.kiwiguard.classgen.impl.StackFrameProbeClassGenerator;
 import dev.kxwie.studios.kiwiguard.context.Context;
 import dev.kxwie.studios.kiwiguard.polymorph.IntMask;
 import dev.kxwie.studios.kiwiguard.polymorph.IntPolymorphStack;
@@ -10,6 +11,7 @@ import dev.kxwie.studios.kiwiguard.polymorph.impl.XorMask;
 import dev.kxwie.studios.kiwiguard.property.Property;
 import dev.kxwie.studios.kiwiguard.transform.impl.data.strings.IStringDecryptor;
 import dev.kxwie.studios.kiwiguard.tree.impl.JClass;
+import dev.kxwie.studios.kiwiguard.tree.impl.JField;
 import dev.kxwie.studios.kiwiguard.tree.impl.JMethod;
 import dev.kxwie.studios.kiwiguard.utils.ASMUtils;
 import dev.kxwie.studios.kiwiguard.utils.InsnBuilder;
@@ -34,20 +36,36 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
             Arg.INDEX, Arg.KEY1, Arg.KEY2)
     );
     private final Map<Arg, String> argTypes = new EnumMap<>(Arg.class);
+    private final JClass probeClass;
+    private final JField probeInstanceField;
+    private final StackFrameProbeClassGenerator probeGen;
 
     public PolymorphicStringDecryptor() {
-        this(random, true);
+        this(random, true, null, null, null);
     }
 
     public PolymorphicStringDecryptor(Random rng) {
-        this(rng, true);
+        this(rng, true, null, null, null);
     }
 
     public PolymorphicStringDecryptor(Random rng, boolean ephemeral) {
+        this(rng, ephemeral, null, null, null);
+    }
+
+    public PolymorphicStringDecryptor(
+            Random rng,
+            boolean ephemeral,
+            JClass probeClass,
+            JField probeInstanceField,
+            StackFrameProbeClassGenerator probeGen
+    ) {
         this.rng = rng;
         this.ephemeral = ephemeral;
         this.idxXor = rng.nextInt(Character.MAX_VALUE);
         this.traceXor = rng.nextInt(Short.MAX_VALUE);
+        this.probeClass = probeClass;
+        this.probeInstanceField = probeInstanceField;
+        this.probeGen = probeGen;
 
         this.stack = new IntPolymorphStack();
         int masks = rng.nextInt(3, 10) + 1;
@@ -127,31 +145,47 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
                 ._var(ILOAD, idxVar)
                 .aaload()
                 .method(INVOKEVIRTUAL, "java/lang/String", "toCharArray", "()[C")
-                ._var(ASTORE, charArrVar)
+                ._var(ASTORE, charArrVar);
 
-                .type(NEW, "java/lang/Throwable")
-                .dup()
-                .method(INVOKESPECIAL, "java/lang/Throwable", "<init>", "()V")
-                .method(INVOKEVIRTUAL, "java/lang/Throwable", "getStackTrace", "()[Ljava/lang/StackTraceElement;")
-                ._const(1)
-                .aaload()
-                ._var(ASTORE, elementVar)
+        if (probeClass != null && probeGen != null && probeGen.walkerField != null && probeInstanceField != null) {
+            body.field(GETSTATIC, probeClass.name(), probeGen.walkerField.name(), probeGen.walkerField.desc())
+                    .field(GETSTATIC, probeClass.name(), probeInstanceField.name(), probeInstanceField.desc())
+                    .method(INVOKEVIRTUAL, "java/lang/StackWalker", "walk", "(Ljava/util/function/Function;)Ljava/lang/Object;")
+                    .type(CHECKCAST, "java/lang/Long")
+                    .method(INVOKEVIRTUAL, "java/lang/Long", "longValue", "()J")
+                    .dup2()
+                    ._int(32)
+                    .lushr()
+                    .lxor()
+                    .l2i()
+                    ._const(traceXor)
+                    .ixor()
+                    ._var(ISTORE, hashVar);
+        } else {
+            body.type(NEW, "java/lang/Throwable")
+                    .dup()
+                    .method(INVOKESPECIAL, "java/lang/Throwable", "<init>", "()V")
+                    .method(INVOKEVIRTUAL, "java/lang/Throwable", "getStackTrace", "()[Ljava/lang/StackTraceElement;")
+                    ._const(1)
+                    .aaload()
+                    ._var(ASTORE, elementVar)
 
-                .label(new LabelNode())
-                ._var(ALOAD, elementVar)
-                .method(INVOKEVIRTUAL, "java/lang/StackTraceElement", "getClassName", "()Ljava/lang/String;")
-                .method(INVOKEVIRTUAL, "java/lang/String", "hashCode", "()I")
-                ._var(ALOAD, elementVar)
-                .method(INVOKEVIRTUAL, "java/lang/StackTraceElement", "getMethodName", "()Ljava/lang/String;")
-                .method(INVOKEVIRTUAL, "java/lang/String", "hashCode", "()I")
-                .ixor()
-                ._const(16)
-                .ishr()
-                ._const(traceXor)
-                .ixor()
-                ._var(ISTORE, hashVar)
+                    .label(new LabelNode())
+                    ._var(ALOAD, elementVar)
+                    .method(INVOKEVIRTUAL, "java/lang/StackTraceElement", "getClassName", "()Ljava/lang/String;")
+                    .method(INVOKEVIRTUAL, "java/lang/String", "hashCode", "()I")
+                    ._var(ALOAD, elementVar)
+                    .method(INVOKEVIRTUAL, "java/lang/StackTraceElement", "getMethodName", "()Ljava/lang/String;")
+                    .method(INVOKEVIRTUAL, "java/lang/String", "hashCode", "()I")
+                    .ixor()
+                    ._const(16)
+                    .ishr()
+                    ._const(traceXor)
+                    .ixor()
+                    ._var(ISTORE, hashVar);
+        }
 
-                .label(new LabelNode())
+        body.label(new LabelNode())
                 ._int(0)
                 ._var(ISTORE, iVar)
 
@@ -234,7 +268,13 @@ public class PolymorphicStringDecryptor implements IStringDecryptor {
     public InsnList addAndCall(Context context, JMethod method, AbstractInsnNode callSite, Map<AbstractInsnNode, SimpleFrame> frames, List<String> strings, String str) {
         var callerClass = method.owner().name().replace('/', '.');
         var callerMethod = method.name();
-        var traceKey = ((callerClass.hashCode() ^ callerMethod.hashCode()) >> 16) ^ traceXor;
+        int traceKey;
+        if (probeClass != null && probeGen != null && probeGen.walkerField != null && probeInstanceField != null) {
+            long ch = probeGen.computeCallerHashForProbe(callerClass, callerMethod, method.desc());
+            traceKey = ((int) (ch ^ (ch >>> 32))) ^ traceXor;
+        } else {
+            traceKey = ((callerClass.hashCode() ^ callerMethod.hashCode()) >> 16) ^ traceXor;
+        }
         var key = method.hasSalt() ? method.salt().value() >> 16 : rng.nextInt() >> 16;
         var idx = strings.size();
 

@@ -2,6 +2,7 @@ package dev.kxwie.studios.kiwiguard.transform.impl.flow;
 
 import dev.kxwie.studios.kiwiguard.analysis.interpreter.SimpleFrame;
 import dev.kxwie.studios.kiwiguard.analysis.interpreter.SimpleValue;
+import dev.kxwie.studios.kiwiguard.classgen.impl.OpaqueSBoxClassGenerator;
 import dev.kxwie.studios.kiwiguard.context.Context;
 import dev.kxwie.studios.kiwiguard.exclude.Exclusions;
 import dev.kxwie.studios.kiwiguard.property.Property;
@@ -9,7 +10,6 @@ import dev.kxwie.studios.kiwiguard.transform.Setting;
 import dev.kxwie.studios.kiwiguard.transform.Transformer;
 import dev.kxwie.studios.kiwiguard.tree.impl.JMethod;
 import dev.kxwie.studios.kiwiguard.utils.ASMUtils;
-import dev.kxwie.studios.kiwiguard.utils.MathPermutations;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.*;
 
@@ -29,6 +29,7 @@ public class BogusJumpTransformer extends Transformer {
     public void transform(Context context) {
         var rng = rng(context);
         int stride = Math.max(2, density.value());
+        OpaqueSBoxClassGenerator sboxGen = null;
 
         for (var clazz : context.transformTargets()) {
             if (clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION, Property.VM_RUNTIME, Property.ARRAY_ORACLE)) continue;
@@ -58,6 +59,11 @@ public class BogusJumpTransformer extends Transformer {
                 }
 
                 if (candidates.isEmpty()) continue;
+
+                if (sboxGen == null) {
+                    sboxGen = new OpaqueSBoxClassGenerator(rng);
+                    sboxGen.create(context);
+                }
 
                 int origMaxLocals = method.maxLocals();
                 int shadowVar = -1;
@@ -90,7 +96,7 @@ public class BogusJumpTransformer extends Transformer {
 
                     var realLabel = new LabelNode();
                     var fakeLabel = new LabelNode();
-                    var list = buildOpaquePredicate(method, frame, origMaxLocals, shadowVar, v1Slot, v2Slot, tmpSlot, fakeLabel, realLabel, rng);
+                    var list = buildOpaquePredicate(sboxGen, method, frame, origMaxLocals, shadowVar, v1Slot, v2Slot, tmpSlot, fakeLabel, realLabel, rng);
                     insns.insertBefore(insn, list);
                     inserted++;
                 }
@@ -121,6 +127,7 @@ public class BogusJumpTransformer extends Transformer {
     }
 
     private InsnList buildOpaquePredicate(
+            OpaqueSBoxClassGenerator sbox,
             JMethod method,
             SimpleFrame frame,
             int origMaxLocals,
@@ -151,6 +158,7 @@ public class BogusJumpTransformer extends Transformer {
         }
         list.add(new VarInsnNode(ISTORE, v2Slot));
 
+        String owner = sbox.helperClass.name();
         int variant = rng.nextInt(4);
         int oddA = rng.nextInt() | 1;
         if (oddA == 1 || oddA == -1) oddA = 0x3D1B7A29;
@@ -158,13 +166,13 @@ public class BogusJumpTransformer extends Transformer {
 
         switch (variant) {
             case 0 -> {
-                var twin = MathPermutations.DisguisedTwinPoly32.random(rng);
-                twin.emitEvalA(list, v1Slot);
-                twin.emitEvalB(list, v1Slot, tmpSlot);
+                list.add(new VarInsnNode(ILOAD, v1Slot));
+                list.add(new MethodInsnNode(INVOKESTATIC, owner, sbox.spnA0.name(), "(I)I", false));
+                list.add(new VarInsnNode(ILOAD, v1Slot));
+                list.add(new MethodInsnNode(INVOKESTATIC, owner, sbox.spnB0.name(), "(I)I", false));
                 list.add(new JumpInsnNode(IF_ICMPEQ, fakeLabel));
             }
             case 1 -> {
-                var twin = MathPermutations.DisguisedTwinPoly32.random(rng);
                 list.add(new VarInsnNode(ILOAD, v1Slot));
                 list.add(ASMUtils.pushInt(oddA));
                 list.add(new InsnNode(IMUL));
@@ -173,14 +181,16 @@ public class BogusJumpTransformer extends Transformer {
                 list.add(ASMUtils.pushInt(cConst));
                 list.add(new InsnNode(IXOR));
                 list.add(new VarInsnNode(ISTORE, v1Slot));
-                twin.emitEvalA(list, v1Slot);
-                twin.emitEvalB(list, v1Slot, tmpSlot);
+                list.add(new VarInsnNode(ILOAD, v1Slot));
+                list.add(new MethodInsnNode(INVOKESTATIC, owner, sbox.spnA1.name(), "(I)I", false));
+                list.add(new VarInsnNode(ILOAD, v1Slot));
+                list.add(new MethodInsnNode(INVOKESTATIC, owner, sbox.spnB1.name(), "(I)I", false));
                 list.add(new JumpInsnNode(IF_ICMPEQ, fakeLabel));
             }
             case 2 -> {
-                var twin = MathPermutations.DisguisedTwinPoly32.random(rng);
                 int rot = 5 + rng.nextInt(21);
-                twin.emitEvalA(list, v1Slot);
+                list.add(new VarInsnNode(ILOAD, v1Slot));
+                list.add(new MethodInsnNode(INVOKESTATIC, owner, sbox.spnA0.name(), "(I)I", false));
                 list.add(new VarInsnNode(ISTORE, tmpSlot));
                 list.add(new VarInsnNode(ILOAD, tmpSlot));
                 list.add(ASMUtils.pushInt(rot));
@@ -190,7 +200,8 @@ public class BogusJumpTransformer extends Transformer {
                 list.add(new InsnNode(IUSHR));
                 list.add(new InsnNode(IOR));
 
-                twin.emitEvalB(list, v1Slot, tmpSlot);
+                list.add(new VarInsnNode(ILOAD, v1Slot));
+                list.add(new MethodInsnNode(INVOKESTATIC, owner, sbox.spnB0.name(), "(I)I", false));
                 list.add(new VarInsnNode(ISTORE, tmpSlot));
                 list.add(new VarInsnNode(ILOAD, tmpSlot));
                 list.add(ASMUtils.pushInt(rot));
@@ -202,11 +213,12 @@ public class BogusJumpTransformer extends Transformer {
                 list.add(new JumpInsnNode(IF_ICMPEQ, fakeLabel));
             }
             default -> {
-                var twin = MathPermutations.DisguisedTwinPoly32.random(rng);
-                twin.emitEvalA(list, v1Slot);
+                list.add(new VarInsnNode(ILOAD, v1Slot));
+                list.add(new MethodInsnNode(INVOKESTATIC, owner, sbox.spnA1.name(), "(I)I", false));
                 list.add(new VarInsnNode(ILOAD, v2Slot));
                 list.add(new InsnNode(IXOR));
-                twin.emitEvalB(list, v1Slot, tmpSlot);
+                list.add(new VarInsnNode(ILOAD, v1Slot));
+                list.add(new MethodInsnNode(INVOKESTATIC, owner, sbox.spnB1.name(), "(I)I", false));
                 list.add(new VarInsnNode(ILOAD, v2Slot));
                 list.add(new InsnNode(IXOR));
                 list.add(new JumpInsnNode(IF_ICMPEQ, fakeLabel));
@@ -229,9 +241,10 @@ public class BogusJumpTransformer extends Transformer {
             list.add(new InsnNode(IADD));
             list.add(new InsnNode(DUP));
             list.add(new VarInsnNode(ISTORE, shadowVar));
-            list.add(new InsnNode(ICONST_1));
-            list.add(new InsnNode(IOR));
-            list.add(new JumpInsnNode(IFEQ, fakeLoop));
+            list.add(new MethodInsnNode(INVOKESTATIC, owner, sbox.spnA0.name(), "(I)I", false));
+            list.add(new VarInsnNode(ILOAD, shadowVar));
+            list.add(new MethodInsnNode(INVOKESTATIC, owner, sbox.spnB0.name(), "(I)I", false));
+            list.add(new JumpInsnNode(IF_ICMPEQ, fakeLoop));
         } else {
             list.add(new VarInsnNode(ILOAD, shadowVar));
             list.add(ASMUtils.pushInt(fakeMul));

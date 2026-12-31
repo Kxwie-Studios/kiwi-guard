@@ -94,7 +94,7 @@ public class NumberObfuscationTransformer extends Transformer {
             long key = rng.nextLong();
             list.add(new LdcInsnNode(key));
             list.add(new LdcInsnNode(value ^ key));
-            list.add(new InsnNode(LXOR));
+            list.add(context.properties().add(new InsnNode(LXOR), Property.IGNORE_MBA));
         }
         return list;
     }

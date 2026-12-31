@@ -1,5 +1,6 @@
 package dev.kxwie.studios.kiwiguard.transform.impl.flow;
 
+import dev.kxwie.studios.kiwiguard.classgen.impl.OpaqueSBoxClassGenerator;
 import dev.kxwie.studios.kiwiguard.context.Context;
 import dev.kxwie.studios.kiwiguard.exclude.Exclusions;
 import dev.kxwie.studios.kiwiguard.property.Property;
@@ -27,9 +28,10 @@ public class SwitchObfuscationTransformer extends Transformer {
     public void transform(Context context) {
         var rng = rng(context);
         int decoyCount = Math.max(0, Math.min(8, decoys.value()));
+        OpaqueSBoxClassGenerator sboxGen = null;
 
         for (var clazz : context.transformTargets()) {
-            if (clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION)) continue;
+            if (clazz.isModule() || clazz.properties().has(Property.TRAP_EXCEPTION, Property.VM_RUNTIME, Property.ARRAY_ORACLE)) continue;
             if (Exclusions.SWITCH_OBFUSCATE.excluded(clazz)) continue;
 
             for (var method : clazz.methods()) {
@@ -102,6 +104,11 @@ public class SwitchObfuscationTransformer extends Transformer {
                         decoyLabels.add(decoyLabel);
                     }
 
+                    if (!decoyLabels.isEmpty() && sboxGen == null) {
+                        sboxGen = new OpaqueSBoxClassGenerator(rng);
+                        sboxGen.create(context);
+                    }
+
                     for (int d = 0; d < decoyLabels.size(); d++) {
                         var decoyLabel = decoyLabels.get(d);
                         int dm = rng.nextInt() | 1;
@@ -117,9 +124,10 @@ public class SwitchObfuscationTransformer extends Transformer {
                         decoyBlocks.add(new InsnNode(IXOR));
                         decoyBlocks.add(new InsnNode(DUP));
                         decoyBlocks.add(new VarInsnNode(ISTORE, shadowVar));
-                        decoyBlocks.add(new InsnNode(ICONST_1));
-                        decoyBlocks.add(new InsnNode(IOR));
-                        decoyBlocks.add(new JumpInsnNode(IFEQ, fakeAlt));
+                        decoyBlocks.add(new MethodInsnNode(INVOKESTATIC, sboxGen.helperClass.name(), sboxGen.spnA0.name(), "(I)I", false));
+                        decoyBlocks.add(new VarInsnNode(ILOAD, shadowVar));
+                        decoyBlocks.add(new MethodInsnNode(INVOKESTATIC, sboxGen.helperClass.name(), sboxGen.spnB0.name(), "(I)I", false));
+                        decoyBlocks.add(new JumpInsnNode(IF_ICMPEQ, fakeAlt));
                         decoyBlocks.add(new JumpInsnNode(GOTO, fallbackTarget));
                     }
 

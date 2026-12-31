@@ -70,24 +70,14 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
             int rawKeyB = hasOrder
                     ? (targetSalt ^ mixed ^ c.getFirstInitializerClass().salt().value())
                     : (targetSalt ^ mixed);
-
-            var poly = MathPermutations.QuadPoly32.random(rng);
-            int encodedKeyB = poly.eval(rawKeyB);
-            var decodeKeyB = new InsnList();
-            decodeKeyB.add(context.properties().add(ASMUtils.pushInt(encodedKeyB), Property.IGNORE_INTEGER));
-            poly.emitInverseStackOnly(decodeKeyB);
-            for (var insn : decodeKeyB) {
-                if (ASMUtils.isIntPush(insn)) {
-                    context.properties().add(insn, Property.IGNORE_INTEGER);
-                }
-            }
+            int maskedKeyB = rawKeyB ^ ((int) (keyA ^ (keyA >>> 32)));
 
             var list = new InsnBuilder();
             list.label(new LabelNode())
                     .method(INVOKESTATIC, "java/lang/invoke/MethodHandles", "lookup", "()Ljava/lang/invoke/MethodHandles$Lookup;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                     .method(INVOKEVIRTUAL, "java/lang/invoke/MethodHandles$Lookup", "lookupClass", "()Ljava/lang/Class;").addProps(context, Property.IGNORE_REF_OBFUSCATION)
                     ._long(keyA)
-                    .add(decodeKeyB);
+                    .add(context.properties().add(ASMUtils.pushInt(maskedKeyB), Property.IGNORE_INTEGER));
 
             if (hasOrder) {
                 long initHash = customHash(c.getFirstInitializerClass().name().replace('/', '.'));
@@ -138,6 +128,13 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
                 .method(INVOKESTATIC, clazz.name(), mixer.name(), mixer.desc())
                 ._var(ILOAD, keyBLocal)
                 .ixor()
+                ._var(LLOAD, keyALocal)
+                .dup2()
+                ._int(32)
+                .lushr()
+                .lxor()
+                .l2i()
+                .ixor()
                 ._ireturn();
 
         return method;
@@ -166,6 +163,13 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
                 .lxor()
                 .method(INVOKESTATIC, clazz.name(), mixer.name(), mixer.desc())
                 ._var(ILOAD, keyBLocal)
+                .ixor()
+                ._var(LLOAD, keyALocal)
+                .dup2()
+                ._int(32)
+                .lushr()
+                .lxor()
+                .l2i()
                 .ixor()
                 ._var(ISTORE, resLocal)
                 .field(GETSTATIC, clazz.name(), initializedValues.name(), initializedValues.desc())
@@ -223,6 +227,13 @@ public class SaltDispatcherClassGenerator implements IClassGen, Opcodes {
                 .lxor()
                 .method(INVOKESTATIC, clazz.name(), mixer.name(), mixer.desc())
                 ._var(ILOAD, keyBLocal)
+                .ixor()
+                ._var(LLOAD, keyALocal)
+                .dup2()
+                ._int(32)
+                .lushr()
+                .lxor()
+                .l2i()
                 .ixor()
                 ._var(ILOAD, callerSalt)
                 .ixor()

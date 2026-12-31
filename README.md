@@ -35,7 +35,7 @@ The repository includes the Maven Wrapper, so a local Maven installation is not 
 .\mvnw.cmd package
 ```
 
-This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fabric/Quilt/Mixin/Forge/NeoForge/SPI mod verification, virtualized Feistel keygen tests, and Java 17+ `sealed`/`record`/Multi-Release/serialization checks) and outputs a shaded JAR at `target/kiwi-guard-3.2.0.jar`.
+This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fabric/Quilt/Mixin/Forge/NeoForge/SPI mod verification, virtualized Feistel keygen tests, and Java 17+ `sealed`/`record`/Multi-Release/serialization checks) and outputs a shaded JAR at `target/kiwi-guard-3.3.0.jar`.
 
 ```bash
 ./mvnw test
@@ -46,9 +46,9 @@ This runs the JUnit 5 test suite (including end-to-end Snake JAR simulation, Fab
 ### Direct CLI Mode (no config file required)
 
 ```bash
-java -jar kiwi-guard-3.2.0.jar --in=app.jar --out=app-obf.jar --preset=strong --mapOut=proguard.map --verify
-java -jar kiwi-guard-3.2.0.jar --in=app.jar --out=app-max.jar --preset=max --verify
-java -jar kiwi-guard-3.2.0.jar --retrace=proguard.map --trace=crash.log
+java -jar kiwi-guard-3.3.0.jar --in=app.jar --out=app-obf.jar --preset=strong --mapOut=proguard.map --verify
+java -jar kiwi-guard-3.3.0.jar --in=app.jar --out=app-max.jar --preset=max --verify
+java -jar kiwi-guard-3.3.0.jar --retrace=proguard.map --trace=crash.log
 ```
 
 Available presets: `standard` (default), `strong`, `mod` (Fabric/Quilt/Mixin/Forge safe), and `max` (enables bytecode virtualization, static array shielding, method merging, live trap dispatch, density-1 quadratic MBA, and rolling-key flattening).
@@ -58,8 +58,8 @@ Available presets: `standard` (default), `strong`, `mod` (Fabric/Quilt/Mixin/For
 Generate a starter `workspace/config.json` and `workspace/exclusions.json`, or edit your own:
 
 ```bash
-java -jar kiwi-guard-3.2.0.jar --init
-java -jar kiwi-guard-3.2.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
+java -jar kiwi-guard-3.3.0.jar --init
+java -jar kiwi-guard-3.3.0.jar --config=config.json --exclusions=exclusions.json --references=references.json --verify
 ```
 
 ### CLI Options
@@ -150,8 +150,8 @@ After a run finishes, Kiwi Guard exports mappings to both `workspace/mappings/la
 | `encryptStrings` | `translateConcat`, `minLength`, `mode`, `useCondy`, `ephemeralStrings` | Translates `StringConcatFactory` indys and encrypts strings (`mixed`, `ephemeral`, `stackwalker`, `default`, `xor`, `aes`, `condy`) with zero global caches or `.intern()` by default and `StackWalker`-bound ephemeral decryption |
 | `referenceObfuscate` | `autoTargetInternal` | Rewrites matched (or auto-targeted internal) safe method and field accesses (including same-class private methods) to `invokedynamic` with stream-encrypted target descriptors |
 | `virtualize` | `classRegex`, `methodRegex`, `annotationsOnly`, `maxMethods`, `minInsns` | Compiles matched or `@KiwiVirtualize`-annotated methods into a per-build randomized register-based Mini-VM whose interpreter is itself obfuscated by downstream MBA and CFF passes |
-| `bogusJumps` | `density` | Inserts two-variable live-local ARX/bijection opaque predicates routed to state-mutating fake paths |
-| `obfuscateArithmetic` | `density`, `longs`, `nested`, `iinc`, `quadratic`, `threeVar`, `extendedOps` | Rewrites `int`/`long` arithmetic, shifts, `IMUL`, `INEG`, `IINC`, and `IF_ICMPEQ`/`IF_ICMPNE` using 3-variable MBA and 32/64-bit quadratic permutation polynomials |
+| `bogusJumps` | `density` | Inserts 2-share 256-byte static S-box SPN opaque predicates (`OpaqueSBoxClassGenerator`) coupled to live locals and routed to state-mutating fake paths |
+| `obfuscateArithmetic` | `density`, `longs`, `nested`, `iinc`, `quadratic`, `threeVar`, `extendedOps` | Rewrites `int`/`long` arithmetic, shifts, `IMUL`, `INEG`, `IINC`, and `IF_ICMPEQ`/`IF_ICMPNE` using `int[4]` array-bounced 3-variable MBA and XorShift-wrapped 32/64-bit quadratic permutation polynomials |
 | `obfuscateSwitches` | `decoys` | Rewrites `TABLESWITCH`/`LOOKUPSWITCH` tables into salted bijective `(v * oddMul) ^ mask` `LOOKUPSWITCH` tables with state-mutating decoys |
 | `controlFlowFlatten` | `useSalt`, `decoys` | Normalizes locals, spills cross-block stack values, and routes control-flow edges through a rolling-key nonlinear `LOOKUPSWITCH` dispatcher with state-mutating decoys |
 | `controlFlowShuffle` | none | Reorders basic blocks in methods without try-catch tables and repairs fall-through jumps |

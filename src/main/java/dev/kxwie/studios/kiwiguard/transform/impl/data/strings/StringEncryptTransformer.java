@@ -86,6 +86,12 @@ public class StringEncryptTransformer extends Transformer {
                 return new CondyStringDecryptor(rng, eph);
             }
         }
+        if ((clazz.version() & 0xFFFF) >= V9) {
+            ensureProbe(context, rng);
+            return rng.nextBoolean()
+                    ? new DefaultStringDecryptor(rng, eph, probeClass, probeInstanceField, probeGen)
+                    : new PolymorphicStringDecryptor(rng, eph, probeClass, probeInstanceField, probeGen);
+        }
         return rng.nextBoolean() ? new DefaultStringDecryptor(rng, eph) : new PolymorphicStringDecryptor(rng, eph);
     }
 

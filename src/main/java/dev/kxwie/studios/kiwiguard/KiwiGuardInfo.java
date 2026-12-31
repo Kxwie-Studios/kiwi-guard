@@ -4,7 +4,7 @@ import java.io.InputStream;
 import java.util.Properties;
 
 public class KiwiGuardInfo {
-    private static final String FALLBACK_VERSION = "3.2.0";
+    private static final String FALLBACK_VERSION = "3.3.0";
     private static final String VERSION = resolveVersion();
 
     private static String resolveVersion() {

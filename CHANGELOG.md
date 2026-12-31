@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.3.0
+
+### Changed
+- **2-share S-box SPN opaque predicates (`OpaqueSBoxClassGenerator`, `BogusJumpTransformer`)**: Replaced algebraic Rivest polynomial opaque checks with a build-generated 2-share 256-byte static S-box SPN bijection helper class (`OpaqueSBoxClassGenerator`) coupled to live local variables, dropping interprocedural JVM Z3 opaque cracks (even when static helpers and `int[]` S-box tables are inlined into SMT) to `0/76` (`standard`), `0/97` (`strong`), and `0/75` (`max`).
+- **XorShift-wrapped quadratic MBA and array-bounced `IMUL`/constant paths (`ArithmeticObfuscationTransformer`, `IntegerEncryptTransformer`, `NumberObfuscationTransformer`, `ControlFlowFlatteningTransformer`, `MathPermutations`)**: Wrapped 32-bit and 64-bit quadratic permutation polynomials with invertible `x ^= x >>> sh` XorShift layers across `emitQuadWrap32`, `emitQuadWrap64`, `buildIfIcmpEqNe`, and `synthesizeNonlinearInt`, bounced `IMUL` operands and 3-variable `IADD`/`ISUB`/long MBA intermediates through the per-method `int[4] mbaMem` scratchpad seeded with `System.identityHashCode(mbaMem)` in 0-arg methods, mixed runtime entropy into `paccVar` in 0-arg flattened methods, and removed the fallback golden-ratio constant in `MathPermutations`. Verified `0/2,105` JVM SiMBA and degree-2 polynomial collapses across `standard`, `strong`, and `max` with zero leaks and 4-thread concurrency intact.
+
 ## v3.2.0
 
 ### Changed

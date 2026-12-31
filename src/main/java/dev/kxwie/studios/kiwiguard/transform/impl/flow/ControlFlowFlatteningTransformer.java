@@ -385,7 +385,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
         prologue.add(new VarInsnNode(ISTORE, shadowVar));
         prologue.add(ASMUtils.pushInt(0));
         prologue.add(new VarInsnNode(ISTORE, tmpStVar));
-        emitPathAccPrologue(prologue, method, paccVar, rng);
+        emitPathAccPrologue(prologue, method, paccVar, canUseSaltInPrologue, rng);
 
         var rebuilt = new InsnList();
         boolean prologueInserted = false;
@@ -644,9 +644,10 @@ public class ControlFlowFlatteningTransformer extends Transformer {
         return ((st ^ rk) * oddMul) ^ ((st >>> 16) + rk);
     }
 
-    private static void emitPathAccPrologue(InsnList out, JMethod method, int paccVar, Random rng) {
+    private static void emitPathAccPrologue(InsnList out, JMethod method, int paccVar, boolean useMethodSalt, Random rng) {
         out.add(ASMUtils.pushInt(rng.nextInt() | 1));
         int slot = method.isStatic() ? 0 : 1;
+        boolean mixedDynamic = false;
         for (Type arg : method.args()) {
             int sort = arg.getSort();
             if (sort == Type.INT || sort == Type.SHORT || sort == Type.CHAR || sort == Type.BYTE || sort == Type.BOOLEAN) {
@@ -656,6 +657,7 @@ public class ControlFlowFlatteningTransformer extends Transformer {
                 out.add(new InsnNode(IMUL));
                 out.add(ASMUtils.pushInt(rng.nextInt() | 1));
                 out.add(new InsnNode(IADD));
+                mixedDynamic = true;
             } else if (sort == Type.LONG) {
                 out.add(new VarInsnNode(LLOAD, slot));
                 out.add(new InsnNode(DUP2));
@@ -666,8 +668,29 @@ public class ControlFlowFlatteningTransformer extends Transformer {
                 out.add(new InsnNode(IXOR));
                 out.add(ASMUtils.pushInt(rng.nextInt() | 1));
                 out.add(new InsnNode(IMUL));
+                mixedDynamic = true;
+            } else if (sort == Type.OBJECT || sort == Type.ARRAY) {
+                out.add(new VarInsnNode(ALOAD, slot));
+                out.add(new MethodInsnNode(INVOKESTATIC, "java/lang/System", "identityHashCode", "(Ljava/lang/Object;)I", false));
+                out.add(new InsnNode(IXOR));
+                out.add(ASMUtils.pushInt(rng.nextInt() | 1));
+                out.add(new InsnNode(IMUL));
+                out.add(ASMUtils.pushInt(rng.nextInt() | 1));
+                out.add(new InsnNode(IADD));
+                mixedDynamic = true;
             }
             slot += arg.getSize();
+        }
+        if (!mixedDynamic) {
+            if (useMethodSalt && method.hasSalt()) {
+                out.add(method.salt().load());
+            } else {
+                out.add(new MethodInsnNode(INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false));
+                out.add(new InsnNode(L2I));
+            }
+            out.add(new InsnNode(IXOR));
+            out.add(ASMUtils.pushInt(rng.nextInt() | 1));
+            out.add(new InsnNode(IMUL));
         }
         out.add(new VarInsnNode(ISTORE, paccVar));
         for (int r = 0; r < 2; r++) {

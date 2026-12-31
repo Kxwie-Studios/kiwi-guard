@@ -67,7 +67,9 @@ public class StackFrameProbeClassGenerator implements IClassGen, Opcodes {
                 .method(INVOKESPECIAL, clazz.name(), "<init>", "()V")
                 .field(PUTSTATIC, clazz.name(), instanceField.name(), instanceField.desc())
                 .field(GETSTATIC, "java/lang/StackWalker$Option", "RETAIN_CLASS_REFERENCE", "Ljava/lang/StackWalker$Option;")
-                .method(INVOKESTATIC, "java/lang/StackWalker", "getInstance", "(Ljava/lang/StackWalker$Option;)Ljava/lang/StackWalker;")
+                .method(INVOKESTATIC, "java/util/Collections", "singleton", "(Ljava/lang/Object;)Ljava/util/Set;")
+                ._int(3)
+                .method(INVOKESTATIC, "java/lang/StackWalker", "getInstance", "(Ljava/util/Set;I)Ljava/lang/StackWalker;")
                 .field(PUTSTATIC, clazz.name(), walkerField.name(), walkerField.desc())
                 .result());
 

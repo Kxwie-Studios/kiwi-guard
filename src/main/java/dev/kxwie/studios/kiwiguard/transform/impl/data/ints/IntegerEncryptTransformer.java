@@ -93,6 +93,7 @@ public class IntegerEncryptTransformer extends Transformer {
                         continue;
 
                     boolean useInline = inlineSynthesis.value()
+                            && method.canSalt(frame)
                             && inlineCount < MAX_INLINE_PER_METHOD
                             && (isSmall || rng.nextBoolean());
 
@@ -132,11 +133,13 @@ public class IntegerEncryptTransformer extends Transformer {
         var list = new InsnList();
         var poly = MathPermutations.QuadPoly32.random(rng);
         int encoded = poly.eval(value);
+        int sh = 17 + rng.nextInt(5);
+        int pre = encoded ^ (encoded >>> sh);
 
         if (method.canSalt(frame)) {
             int mul = rng.nextInt() | 1;
             if (mul == 1 || mul == -1) mul = 0x45D9F3B;
-            int offset = encoded - mul * method.salt().value();
+            int offset = pre - mul * method.salt().value();
             list.add(method.salt().load());
             list.add(ASMUtils.pushInt(mul));
             list.add(new InsnNode(IMUL));
@@ -145,10 +148,14 @@ public class IntegerEncryptTransformer extends Transformer {
         } else {
             int mask = rng.nextInt();
             list.add(ASMUtils.pushInt(mask));
-            list.add(ASMUtils.pushInt(encoded ^ mask));
+            list.add(ASMUtils.pushInt(pre ^ mask));
             list.add(new InsnNode(IXOR));
         }
 
+        list.add(new InsnNode(DUP));
+        list.add(ASMUtils.pushInt(sh));
+        list.add(new InsnNode(IUSHR));
+        list.add(new InsnNode(IXOR));
         poly.emitInverseStackOnly(list);
         return list;
     }

@@ -253,7 +253,7 @@ public final class MathPermutations implements Opcodes {
         public static QuadPoly64 random(Random rng) {
             long a0 = rng.nextLong();
             long a1 = rng.nextLong() | 1L;
-            if (a1 == 1L || a1 == -1L) a1 = 0x9E3779B97F4A7C15L;
+            if (a1 == 1L || a1 == -1L) a1 = 0x6B43A9B5D27F1E3DL;
             long c = rng.nextLong() | 1L;
             long a2 = c << 32;
             return new QuadPoly64(a0, a1, a2, modInverse64(a1));
