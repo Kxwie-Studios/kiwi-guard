@@ -1,5 +1,17 @@
 # Changelog
 
+## v3.4.0
+
+### Added
+- **Hashed anti-agent guard pass (`AntiAgentTransformer`, `antiAgent`, enabled in `strong` and `max`)**: Injects a build-salted polynomial hash check over `RuntimeMXBean.getInputArguments()` into `<clinit>` and `main(String[])` to detect `-javaagent`, `-agentlib:`, `-agentpath`, `-xrunjdwp:`, and `-xdebug` without leaving plaintext flag strings in the JAR, throwing `VerifyError` before protected business classes execute.
+
+### Changed
+- **Faster C2-budgeted Mini-VM execution (`VmRuntimeGenerator`, `BytecodeVirtualizerTransformer`)**: Added a 4-deep `ThreadLocal` scratch pool to eliminate per-call `long[]`/`Object[]` frame allocations, pre-spread and cached `MethodHandle` targets using `invokeExact(Object[])`, and hardened `wbEncBlinded32` with table-barrier encoding, cutting `max` p99 latency to `~19.5 us` (`2.56 us` mean) with `0` JVM Z3 or SiMBA/Quad collapses.
+- **Removed unprotected VM string fallback (`StringEncryptTransformer`)**: Dropped the separate `vmFallbackDecryptor` path so virtualized methods never emit an auxiliary unguarded string decryptor alongside the VM runtime.
+
+### Fixed
+- **Native frame skipping in `StackFrameProbeClassGenerator`**: Skipped `StackFrame.isNativeMethod()` frames when walking callers so `Kiwi Guard -> Kiwi Native -> kiwi-llvm` 3-layer chains resolve the true Java caller frame instead of a JNI bridge frame.
+
 ## v3.3.0
 
 ### Changed

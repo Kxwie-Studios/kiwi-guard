@@ -165,21 +165,6 @@ public class StringEncryptTransformer extends Transformer {
                         continue;
 
                     if (willVirt) {
-                        if (str.length() > 18000)
-                            continue;
-                        if (vmFallbackDecryptor == null) {
-                            vmFallbackDecryptor = new InlineEphemeralStringDecryptor(rng, null, null, false);
-                            String vmDecName = context.dictionary().newMethodName(clazz, vmFallbackDecryptor.getDescriptor());
-                            int suffix = 0;
-                            while (vmDecName.equals(primaryDecName) || clazz.findMethod(vmDecName, vmFallbackDecryptor.getDescriptor()).isPresent()) {
-                                vmDecName = context.dictionary().newMethodName("v" + (suffix == 0 ? "" : suffix), clazz, vmFallbackDecryptor.getDescriptor());
-                                suffix++;
-                            }
-                            vmFallbackDecryptor.setName(vmDecName);
-                        }
-                        method.insns().insertBefore(ldc, vmFallbackDecryptor.addAndCall(context, method, ldc, frames, vmStrings, str));
-                        method.insns().remove(ldc);
-                        markChange();
                         continue;
                     }
 

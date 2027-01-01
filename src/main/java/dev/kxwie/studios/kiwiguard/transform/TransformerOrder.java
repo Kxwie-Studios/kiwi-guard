@@ -21,6 +21,7 @@ import dev.kxwie.studios.kiwiguard.transform.impl.rename.MethodParameterObfuscat
 import dev.kxwie.studios.kiwiguard.transform.impl.rename.MethodRenameTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.salt.ClassSaltTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.salt.MethodSaltTransformer;
+import dev.kxwie.studios.kiwiguard.transform.impl.security.AntiAgentTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.strip.LineNumberTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.strip.LocalVariableNameTransformer;
 import dev.kxwie.studios.kiwiguard.transform.impl.strip.MetadataStripTransformer;
@@ -63,6 +64,7 @@ public final class TransformerOrder {
             ControlFlowFlatteningTransformer::new,
             ControlFlowShufflingTransformer::new,
             ExceptionFlowTransformer::new,
+            AntiAgentTransformer::new,
             DeadCodeCleanTransformer::new,
             MetadataStripTransformer::new
     );

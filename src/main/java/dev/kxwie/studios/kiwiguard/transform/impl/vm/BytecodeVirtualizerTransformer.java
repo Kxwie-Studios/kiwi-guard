@@ -146,7 +146,7 @@ public class BytecodeVirtualizerTransformer extends Transformer {
         var b = new InsnBuilder()
                 .label(new LabelNode())
                 ._int(cm.numRegs())
-                .newarray(T_LONG)
+                .method(INVOKESTATIC, vm.vmClass().name(), vm.rentPMethod().name(), vm.rentPMethod().desc()).addProps(context, Property.IGNORE_REF_OBFUSCATION)
                 ._var(ASTORE, pArrSlot)
                 ._int(cm.numRegs())
                 .anewarray("java/lang/Object")

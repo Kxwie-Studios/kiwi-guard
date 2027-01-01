@@ -122,6 +122,9 @@
       "enabled": true,
       "maxTransitions": 5
     },
+    "antiAgent": {
+      "enabled": false
+    },
     "cleanDeadCode": {
       "enabled": true
     },

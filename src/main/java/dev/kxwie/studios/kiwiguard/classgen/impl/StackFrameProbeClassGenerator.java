@@ -115,6 +115,8 @@ public class StackFrameProbeClassGenerator implements IClassGen, Opcodes {
         int frameVar = apply.allocVar();
         int hashVar = apply.allocVar(Type.LONG_TYPE);
         var emptyLbl = new LabelNode();
+        var skipNativeLoop = new LabelNode();
+        var haveCallerLbl = new LabelNode();
 
         new InsnBuilder(apply.insns())
                 .label(new LabelNode())
@@ -128,6 +130,7 @@ public class StackFrameProbeClassGenerator implements IClassGen, Opcodes {
                 ._var(ALOAD, itVar)
                 .method(INVOKEINTERFACE, "java/util/Iterator", "next", "()Ljava/lang/Object;", true)
                 .pop()
+                .label(skipNativeLoop)
                 ._var(ALOAD, itVar)
                 .method(INVOKEINTERFACE, "java/util/Iterator", "hasNext", "()Z", true)
                 .jump(IFEQ, emptyLbl)
@@ -135,6 +138,11 @@ public class StackFrameProbeClassGenerator implements IClassGen, Opcodes {
                 .method(INVOKEINTERFACE, "java/util/Iterator", "next", "()Ljava/lang/Object;", true)
                 .type(CHECKCAST, "java/lang/StackWalker$StackFrame")
                 ._var(ASTORE, frameVar)
+                ._var(ALOAD, frameVar)
+                .method(INVOKEINTERFACE, "java/lang/StackWalker$StackFrame", "isNativeMethod", "()Z", true)
+                .jump(IFEQ, haveCallerLbl)
+                ._goto(skipNativeLoop)
+                .label(haveCallerLbl)
                 ._long(hashOffset)
                 ._var(ALOAD, frameVar)
                 .method(INVOKEINTERFACE, "java/lang/StackWalker$StackFrame", "getDeclaringClass", "()Ljava/lang/Class;", true)
